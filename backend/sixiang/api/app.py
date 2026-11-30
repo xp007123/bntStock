@@ -28,7 +28,25 @@ from ..room.service import RoomService
 from ..room.store import RoomStore
 from ..picks.service import PickSchedule, PickService, PoolSchedule
 from ..picks.store import PickStore
-from .routes import admin, admin_personas, ask, auth, judgments, market, patterns, picks, rooms, watchlist
+from ..quotes.etf import EtfStore
+from ..quotes.schedule import QuoteSchedule
+from ..quotes.service import QuoteService
+from ..quotes.store import QuoteStore
+from .routes import admin, admin_personas, ask, auth, judgments, market, patterns, picks, quotes, rooms, watchlist
+
+
+def _ifind_factory():
+    """有 iFinD 凭证时返回“取客户端”的函数（同一个客户端复用），没有返回 None。"""
+    if not (os.environ.get("SIXIANG_IFIND_REFRESH_TOKEN") or os.environ.get("SIXIANG_IFIND_ACCESS_TOKEN")):
+        return None
+    holder = {}
+
+    def get():
+        if "c" not in holder:
+            from ..data.ifind_sync import client_from_env
+            holder["c"] = client_from_env()
+        return holder["c"]
+    return get
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -46,6 +64,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pick_schedules = [PickSchedule(pick_service, os.environ["SIXIANG_PICKS_AT"], ["sjm"]),
                       PickSchedule(pick_service, os.environ.get("SIXIANG_WENGE_AT", "09:26:30"), ["wenge"]),
                       PoolSchedule(pick_service, os.environ.get("SIXIANG_WENGE_POOL_AT", "16:30"))] if os.environ.get("SIXIANG_PICKS_AT") else []
+    # 券商期权报价（只给管理员看）。设了 SIXIANG_QUOTES_AT 才会每天自动读飞书报价表、收盘后补 ETF 日线
+    quote_service = QuoteService(QuoteStore(engine), market_store, EtfStore(settings.data_dir / "etf"), ifind=_ifind_factory())
+    if os.environ.get("SIXIANG_QUOTES_AT"):
+        quote_service.auto_events = True             # 报价进来后自动查解禁和公告
+        pick_schedules.append(QuoteSchedule(quote_service, os.environ["SIXIANG_QUOTES_AT"], os.environ.get("SIXIANG_ETF_AT", "17:50")))
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI):
@@ -65,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.market = market_store
     app.state.jobs = jobs
     app.state.picks = pick_service
+    app.state.quotes = quote_service
     app.state.auth = AuthService(engine)
     app.state.library = UserLibrary(engine)
     app.state.judgments = Judgments(engine)
@@ -81,6 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(admin_personas.router)
+    app.include_router(quotes.router)                     # 自带管理员校验
     app.include_router(market.router, dependencies=[Depends(current_user)])
     app.include_router(patterns.router, dependencies=[Depends(current_user)])
     app.include_router(ask.router, dependencies=[Depends(current_user)])

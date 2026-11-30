@@ -28,13 +28,21 @@ def _environment(store, code: str, horizon: int) -> dict | None:
     return {"role": "大盘与板块", "text": "。".join(parts) + "。", "source": "收益分布引擎 · 全市场日线"} if parts else None
 
 
+def _etf_has(request: Request, code: str) -> bool:
+    """ETF 不在个股行情库里，单独存（券商报价里出现过的才有）。"""
+    q = getattr(request.app.state, "quotes", None)
+    return bool(q is not None and q.etf is not None and code in q.etf.codes())
+
+
 def build_answer(request: Request, kind: str, code: str, horizon: int, fee: float | None) -> dict:
     store = request.app.state.market
     try:
         snap = store.snapshot()
-        sf = load_index(store, code.lower()) if kind == "index" else load(snap, code.lower())
+        etf = kind != "index" and code.lower() not in snap.row_groups and _etf_has(request, code.lower())
+        sf = (load_index(store, code.lower()) if kind == "index" else
+              request.app.state.quotes.etf.engine_frame(code.lower()) if etf else load(snap, code.lower()))
         a = analyze(sf, horizon, fee)
-        fin = {"available": False} if kind == "index" else store.financials(code.lower())
+        fin = {"available": False} if kind == "index" or etf else store.financials(code.lower())
     except NoDataVersion as exc:
         raise HTTPException(503, str(exc)) from exc
     except (KeyError, UnknownSecurity) as exc:
@@ -94,7 +102,9 @@ def ask_series(request: Request, code: str, index: bool = False):
     store = request.app.state.market
     try:
         snap = store.snapshot()
-        sf = load_index(store, code.lower()) if index else load(snap, code.lower())
+        etf = not index and code.lower() not in snap.row_groups and _etf_has(request, code.lower())
+        sf = (load_index(store, code.lower()) if index else
+              request.app.state.quotes.etf.engine_frame(code.lower()) if etf else load(snap, code.lower()))
     except NoDataVersion as exc:
         raise HTTPException(503, str(exc)) from exc
     except (KeyError, UnknownSecurity) as exc:

@@ -1,7 +1,7 @@
 """业务数据库（账号与会话）。默认 SQLite，SIXIANG_DATABASE_URL 可切换到 PostgreSQL / MySQL。"""
 from __future__ import annotations
 
-from sqlalchemy import (Boolean, Column, DateTime, Integer, MetaData, String, Table, Text, UniqueConstraint, create_engine, event)
+from sqlalchemy import (Boolean, Column, DateTime, Float, Integer, MetaData, String, Table, Text, UniqueConstraint, create_engine, event)
 from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import Engine
 
@@ -199,5 +199,60 @@ pick_pools = Table(
     Column("strategy", String(40), primary_key=True),
     Column("week", String(10), primary_key=True),             # 这一周的周一
     Column("pool_json", LongText, nullable=False),            # [{code, name, undistri}]
+    Column("created_at", DateTime(), nullable=False),
+)
+
+# 券商场外期权报价（内部用）。quote_days 记“这家券商这一天的报价进来没有、多少条、从哪来”。
+quote_days = Table(
+    "quote_days", metadata,
+    Column("date", String(10), primary_key=True),             # 报价日
+    Column("broker", String(40), primary_key=True),
+    Column("source", String(16), nullable=False),             # excel / feishu
+    Column("filename", String(200)),
+    Column("count", Integer, nullable=False),                 # 报价条数（一只票一个行权价一个期限算一条）
+    Column("uploaded_at", DateTime(), nullable=False),
+    Column("uploaded_by", String(40)),
+)
+
+option_quotes = Table(
+    "option_quotes", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("date", String(10), nullable=False, index=True),
+    Column("broker", String(40), nullable=False),
+    Column("code", String(12), nullable=False, index=True),   # 和行情库一样的写法：sz000001 / sh510050
+    Column("name", String(40)),
+    Column("kind", String(8), nullable=False),                # stock / etf
+    Column("strike", Integer, nullable=False),                # 行权价占期初价的百分比：100 平值，105 虚值，80 实值
+    Column("tenor", Integer, nullable=False),                 # 期限，月
+    Column("fee", Float, nullable=False),                     # 期权费占名义本金（小数）
+    Column("cap", Float),                                     # 交易规模上限（万元），没写就空
+    UniqueConstraint("date", "broker", "code", "strike", "tenor"),
+)
+
+# 报价异常的人工标记：一个人对一只票在一个报价日只留一条（再标就是改）
+quote_marks = Table(
+    "quote_marks", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("date", String(10), nullable=False, index=True),
+    Column("code", String(12), nullable=False),
+    Column("user_id", Integer, nullable=False),
+    Column("username", String(40), nullable=False),
+    Column("tag", String(16), nullable=False),                # 关注 / 能做 / 不碰
+    Column("note", Text),
+    Column("created_at", DateTime(), nullable=False),
+    UniqueConstraint("date", "code", "user_id"),
+)
+
+# 报价日那天查到的事件（限售解禁、公告）。按报价日存，保留“当时知道什么”。
+quote_events = Table(
+    "quote_events", metadata,
+    Column("id", Integer, primary_key=True),
+    Column("date", String(10), nullable=False, index=True),   # 报价日（哪一天查的）
+    Column("code", String(12), nullable=False),
+    Column("kind", String(12), nullable=False),               # unlock 限售解禁 / notice 公告
+    Column("event_date", String(10), nullable=False),         # 事件发生的日子
+    Column("value", Float),                                   # 解禁：占流通股的百分比
+    Column("text", Text),                                     # 解禁：股份类型；公告：标题
+    Column("url", String(300)),
     Column("created_at", DateTime(), nullable=False),
 )

@@ -1,0 +1,113 @@
+/* 券商报价异常（内部） */
+.quotes .small, .qt-stock .small { font-size: 12.5px; line-height: 1.6; }
+.quotes .error, .qt-stock .error { color: var(--up); }
+.quotes h3, .qt-stock h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }
+
+/* 异常类型的小标签：偏便宜蓝、偏贵紫，其余用中性色。红绿只表示涨跌，这里不用 */
+.qt-tag, .sc-stars i[class^='qt-t-'] { display: inline-block; font-style: normal; font-size: 12px; font-weight: 500; padding: 1px 8px; border-radius: var(--r-pill); background: var(--bg-deep); color: var(--ink-2); white-space: nowrap; }
+.qt-t-cheap { background: color-mix(in srgb, var(--series-2) 14%, transparent) !important; color: var(--series-2) !important; }
+.qt-t-rich { background: color-mix(in srgb, var(--series-3) 14%, transparent) !important; color: var(--series-3) !important; }
+.qt-t-split { background: var(--accent-soft) !important; color: var(--accent-ink) !important; }
+.qt-t-dropped, .qt-t-new { background: var(--bg-deep) !important; color: var(--muted) !important; }
+
+/* 数据来源 */
+.qt-sources { display: flex; flex-direction: column; gap: 14px; }
+.qt-src-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.qt-src-head .card-title { margin: 0; }
+.qt-brokers { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.qt-brokers li { display: flex; align-items: center; flex-wrap: wrap; gap: 10px; padding: 8px 12px; border-radius: var(--r-sm); background: var(--bg); font-size: 13.5px; }
+.qt-brokers li > .icon-btn, .qt-brokers li > button { margin-left: auto; }
+.icon-btn { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.icon-btn:hover { background: var(--bg-deep); color: var(--ink); }
+.qt-src-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding-top: 12px; border-top: 1px solid var(--line); }
+.qt-upload { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.qt-upload h3, .qt-upload p { flex-basis: 100%; margin: 0; }
+.qt-upload input[type='file'] { font-size: 13px; max-width: 240px; }
+.qt-upload input[list], .qt-upload input[type='date'] { border: 1px solid var(--line-strong); border-radius: var(--r-sm); padding: 6px 12px; background: var(--surface); font: inherit; font-size: 13px; }
+.qt-upload input[list] { width: 120px; }
+.qt-jobs { display: flex; flex-direction: column; gap: 8px; }
+.qt-job { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 10px; font-size: 13px; }
+.qt-job .btn { height: 30px; padding: 0 12px; font-size: 12.5px; gap: 4px; }
+
+/* 异常名单 */
+.qt-list-head { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; margin-bottom: 8px; }
+.qt-list-head .card-title { margin: 0; margin-right: auto; }
+.qt-list-head .seg { flex-wrap: wrap; }
+.qt-table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.qt-table th { padding: 8px 10px; text-align: left; font-size: 12px; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.qt-table td { padding: 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+.qt-table .num { text-align: right; white-space: nowrap; }
+.qt-table td small { display: block; font-size: 12px; color: var(--muted); }
+.qt-table.compact td { padding: 8px 10px; }
+.qt-name a { color: var(--ink); text-decoration: none; }
+.qt-name a:hover { color: var(--accent-ink); }
+.qt-name { white-space: nowrap; }
+.qt-why div { display: flex; gap: 8px; align-items: baseline; line-height: 1.55; color: var(--ink-2); }
+.qt-why div + div { margin-top: 4px; }
+.qt-marks { min-width: 170px; }
+.qt-mark-btns { display: inline-flex; gap: 4px; }
+.qt-mark { height: 26px; padding: 0 10px; white-space: nowrap; flex-shrink: 0; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; transition: all var(--t-fast) var(--ease); }
+.qt-mark:hover { border-color: var(--ink); }
+.qt-mark[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: var(--on-night); }
+.qt-open { display: inline-flex; align-items: center; gap: 2px; font-size: 13px; font-weight: 500; color: var(--accent-ink); text-decoration: none; white-space: nowrap; }
+.qt-more { align-self: center; margin-top: 12px; }
+.qt-list { display: flex; flex-direction: column; }
+
+/* 统计 */
+.qt-stats-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.qt-chart { width: 100%; height: 240px; }
+.qt-seg-sm { margin-left: auto; }
+.qt-seg-sm button { height: 26px; padding: 0 10px; font-size: 12px; }
+.qt-rules ul { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 6px; color: var(--ink-2); }
+
+/* 个股展开 */
+.qt-stock { display: flex; flex-direction: column; gap: 20px; max-width: 1080px; }
+.qt-stock-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px; }
+.qt-stock-head h1 { margin: 0; font-size: 28px; }
+.qt-stock-head .muted { font-size: 13px; }
+.qt-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+.qt-matrix td.floor { color: var(--muted); }
+.qt-matrix td.best { font-weight: 600; color: var(--ink); }
+.qt-matrix th:first-child, .qt-matrix td:first-child { white-space: nowrap; }
+.qt-ask { display: flex; flex-wrap: wrap; gap: 8px; }
+.qt-ask a { text-decoration: none; }
+.qt-notices { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13.5px; }
+.qt-notices li { display: flex; gap: 10px; }
+.qt-notices li > span { color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.qt-notices a { color: var(--ink-2); text-decoration: none; }
+.qt-notices a:hover { color: var(--accent-ink); }
+.qt-note { display: flex; gap: 8px; margin-top: 8px; }
+.qt-note input { flex: 1; }
+
+/* 问期权页上的券商报价 */
+.qt-askpanel { display: flex; flex-direction: column; gap: 10px; }
+.qt-askpanel .qt-ask button { font-size: 12.5px; }
+
+@media (max-width: 860px) {
+  .qt-src-grid, .qt-stats-grid, .qt-grid2 { grid-template-columns: 1fr; }
+}
+.qt-src-admin { margin-left: auto; }
+
+/* 管理后台：券商报价 */
+.qt-admin-today { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; }
+.qt-admin-today li { display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border-radius: var(--r-sm); background: var(--bg); font-size: 13.5px; }
+.qt-admin-today li.done b::after { content: ' ✓'; color: var(--accent-ink); }
+.qt-admin-today li.missing { background: var(--bg-deep); color: var(--muted); }
+
+/* 新的异常类型 */
+.qt-t-near { background: var(--accent-soft) !important; color: var(--accent-ink) !important; }
+.qt-t-odd { background: var(--ink) !important; color: var(--on-night) !important; }
+.qt-t-tier { background: var(--bg-deep) !important; color: var(--ink-2) !important; }
+.qt-t-split { background: color-mix(in srgb, var(--series-3) 10%, var(--bg-deep)) !important; color: var(--ink-2) !important; }
+
+/* 按行业看 */
+.qt-sector + .qt-sector { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.qt-sector-head { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 0 0 8px; font-size: 13.5px; color: var(--ink-2); }
+.qt-f-dropped { background: var(--ink) !important; color: var(--on-night) !important; }
+.qt-f-raised { background: var(--accent-soft) !important; color: var(--accent-ink) !important; }
+.qt-table td small.inl { display: inline; margin-left: 4px; }
+
+/* 个股展开：解禁 */
+.qt-cheapest { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.qt-rename { display: inline-flex; margin-left: 8px; }
+.qt-table td:first-child > b { white-space: nowrap; }

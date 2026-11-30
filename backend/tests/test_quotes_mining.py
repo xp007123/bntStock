@@ -1,0 +1,173 @@
+"""报价的进一步挖掘：扣掉各家平时贵贱后的分歧、换档、近月特别贵、报价自相矛盾、行业汇总、券商对比、改券商名、解禁和公告。不联网。"""
+from __future__ import annotations
+
+import pandas as pd
+import pytest
+from fastapi.testclient import TestClient
+
+from sixiang.quotes import analysis as A
+
+from .conftest import login_as_admin
+from .test_picks import DAYS, app  # noqa: F401  复用同一份小行情
+from .test_quotes import long_book
+
+
+def q(date, broker, code, fee, tenor=3, strike=100, kind="stock"):
+    return {"date": date, "broker": broker, "code": code, "name": code, "kind": kind, "strike": strike, "tenor": tenor, "fee": fee, "cap": None}
+
+
+def frame(rows) -> pd.DataFrame:
+    return A.mark_floor(pd.DataFrame(rows))
+
+
+def many(n=150, lo=0.04, hi=0.12):
+    """n 只票，中间价从 lo 到 hi 均匀铺开（价位不同，才能测分段）。"""
+    return [(f"sz{100000 + i}", lo + (hi - lo) * i / (n - 1)) for i in range(n)]
+
+
+# ---------------------------------------------------------------- 券商分歧
+def test_split_ignores_house_level_and_slope():
+    """乙整体比甲贵 20%，而且越贵的票贵得越多（坡度不同）：这些都不算分歧；只有单独偏离的那只算。"""
+    rows = []
+    for i, (code, base) in enumerate(many()):
+        slope = 1.1 + 0.2 * i / 149                       # 乙：便宜的票贵 10%，贵的票贵 30%
+        rows += [q("d", "甲", code, base), q("d", "乙", code, base * slope)]
+    rows += [q("d", "甲", "sh600000", 0.08), q("d", "乙", "sh600000", 0.08 * 2.4)]      # 单独偏离
+    t = frame(rows)
+    lv = A.broker_levels(t).set_index("broker")
+    assert lv.loc["乙", "level"] > 1.05 > 0.96 > lv.loc["甲", "level"] and lv.loc["乙", "high"] > lv.loc["乙", "low"]     # 看得出坡度
+    split = [a for a in A.detect(t, {}, pd.DataFrame()) if a["type"] == "split"]
+    assert [a["code"] for a in split] == ["sh600000"] and split[0]["outlier"] is None            # 两家时不说谁偏
+    assert "扣掉各家在这个价位平时的贵贱后" in split[0]["text"]
+
+
+def test_split_names_outlier_with_three_brokers_and_skips_small_overlap():
+    rows = []
+    for code, base in many():
+        rows += [q("d", "甲", code, base), q("d", "乙", code, base * 1.1), q("d", "丙", code, base * 0.95)]
+    rows += [q("d", "甲", "sh600000", 0.08), q("d", "乙", "sh600000", 0.088), q("d", "丙", "sh600000", 0.15)]
+    # 丁只和别家共同报了 3 只：水平算不准，按原价比
+    rows += [q("d", "丁", code, base * 1.2) for code, base in many()[:3]]
+    t = frame(rows)
+    lv = A.broker_levels(t).set_index("broker")
+    assert not lv.loc["丁", "used"] and lv.loc["丁", "level"] == 1.0 and lv.loc["丙", "used"]
+    split = {a["code"]: a for a in A.detect(t, {}, pd.DataFrame()) if a["type"] == "split"}
+    assert set(split) == {"sh600000"} and split["sh600000"]["outlier"] == "丙" and "丙 偏得最多，比其他几家贵" in split["sh600000"]["text"]
+
+
+# ---------------------------------------------------------------- 券商对比
+def test_broker_compare_counts_cheapest_on_raw_price_and_tiers():
+    rows = []
+    for i, (code, base) in enumerate(many(120)):
+        rows += [q("d", "甲", code, base), q("d", "乙", code, base * (0.9 if i < 30 else 1.1))]     # 乙在 30 只上更便宜
+    rows += [q("d", "甲", f"sz2{i:05d}", 0.05) for i in range(12)]                                  # 甲有一档 12 只报价完全一样（只有甲报）
+    rows += [q("d", "甲", f"sz3{i:05d}", 0.02) for i in range(9)]                                   # 保底价：不算一档，也不比谁便宜
+    c = {r["broker"]: r for r in A.broker_compare(frame(rows))}
+    assert (c["甲"]["cheapest"], c["乙"]["cheapest"], c["甲"]["compared"]) == (90, 30, 120)
+    assert c["甲"]["tiered"] == 12 and c["乙"]["tiered"] == 0 and c["甲"]["codes"] == 141
+    assert [x["tenor"] for x in c["乙"]["levels"]] == [3] and c["乙"]["levels"][0]["used"]
+
+
+# ---------------------------------------------------------------- 换档、近月特别贵、报价自相矛盾
+def test_tier_change_but_not_floor_move():
+    tier_a = [f"sz1{i:05d}" for i in range(12)]
+    tier_b = [f"sz2{i:05d}" for i in range(12)]
+    floor = [f"sz3{i:05d}" for i in range(10)]
+    def book(date, moved_fee, floor_fee):
+        rows = [q(date, "甲", c, 0.045, tenor=1) for c in tier_a] + [q(date, "甲", c, 0.048, tenor=1) for c in tier_b]
+        rows += [q(date, "甲", c, floor_fee, tenor=1) for c in floor]
+        return rows + [q(date, "甲", "sh600000", moved_fee, tenor=1)]
+    prev, today = frame(book("d1", 0.045, 0.0260)), frame(book("d2", 0.048, 0.0266))    # 600000 从 4.5% 那档换到 4.8% 那档；保底价整体上调
+    got = [a for a in A.detect(today, {"甲": prev}, pd.DataFrame()) if a["type"] == "tier"]
+    assert [a["code"] for a in got] == ["sh600000"] and "从 4.50% 那一档换到了 4.80% 那一档" in got[0]["text"]
+    moves = A.sector_moves(today, {"甲": prev}, {})
+    assert moves[0]["floor"] == {"prev": pytest.approx(0.026), "now": pytest.approx(0.0266)}
+
+
+def test_near_month_is_relative_to_the_brokers_own_term_structure():
+    rows = []
+    for i in range(40):                                    # 这家一般：1 个月折合的波动率是 3 个月的 1.06 倍（每只票波动不同，免得被当成保底价）
+        v = 0.30 + 0.002 * i
+        rows += [q("d", "甲", f"sz1{i:05d}", A.bs_call(v * 1.06, 1 / 12), tenor=1), q("d", "甲", f"sz1{i:05d}", A.bs_call(v, 3 / 12), tenor=3)]
+    rows += [q("d", "甲", "sh600000", A.bs_call(0.60, 1 / 12), tenor=1), q("d", "甲", "sh600000", A.bs_call(0.40, 3 / 12), tenor=3)]
+    got = [a for a in A.detect(frame(rows), {}, pd.DataFrame()) if a["type"] == "near"]
+    assert [a["code"] for a in got] == ["sh600000"]
+    assert got[0]["near"] == pytest.approx(1.5, abs=0.01) and got[0]["base"] == pytest.approx(1.06, abs=0.01) and "这家一般是 1.06 倍" in got[0]["text"]
+    assert A.atm_iv(A.bs_call(0.37, 0.25), 3) == pytest.approx(0.37, abs=1e-9)          # 平值的解析解和定价公式对得上
+
+
+def test_odd_quotes_calendar_and_strike():
+    rows = [q("d", "甲", "sz000001", 0.050, tenor=1), q("d", "甲", "sz000001", 0.048, tenor=3),                 # 期限更长反而便宜
+            q("d", "甲", "sh600000", 0.050, tenor=3), q("d", "甲", "sh600000", 0.056, tenor=3, strike=105),     # 行权价更高反而贵
+            q("d", "甲", "sh600519", 0.0500, tenor=1), q("d", "甲", "sh600519", 0.0496, tenor=3)]               # 只差 0.04 个百分点，不算
+    got = {a["code"]: a for a in A.detect(frame(rows), {}, pd.DataFrame()) if a["type"] == "odd"}
+    assert set(got) == {"sz000001", "sh600000"}
+    assert "3 个月报 4.80%，比 1 个月的 5.00% 还便宜" in got["sz000001"]["text"] and "105% 行权价报 5.60%，比 100% 的 5.00% 还贵" in got["sh600000"]["text"]
+
+
+# ---------------------------------------------------------------- 行业汇总
+def test_sector_moves_flags_whole_sector_pullback():
+    elec = [f"sz1{i:05d}" for i in range(20)]
+    food = [f"sz2{i:05d}" for i in range(20)]
+    bank = [f"sz3{i:05d}" for i in range(20)]
+    sectors = {**dict.fromkeys(elec, "电子"), **dict.fromkeys(food, "食品饮料"), **dict.fromkeys(bank, "银行")}
+    was = {c: 0.05 + 0.0001 * i for i, c in enumerate(elec + food + bank)}
+    prev = frame([q("d1", "甲", c, f, tenor=1) for c, f in was.items()])
+    today = frame([q("d2", "甲", c, was[c], tenor=1) for c in elec[:4]]                  # 电子撤了 16 / 20
+                  + [q("d2", "甲", c, was[c] * 1.2, tenor=1) for c in food]              # 食品饮料全部涨价 20%
+                  + [q("d2", "甲", c, was[c], tenor=1) for c in bank])                   # 银行没动
+    m = A.sector_moves(today, {"甲": prev}, sectors)[0]
+    by = {s["sector"]: s for s in m["sectors"]}
+    assert m["overall"]["dropped"] == 16 and m["prev_date"] == "d1" and m["floor"] is None
+    assert by["电子"]["flags"] == ["dropped"] and by["电子"]["dropped_rate"] == 0.8
+    assert by["食品饮料"]["flags"] == ["raised"] and by["食品饮料"]["raised"] == 20 and by["银行"]["flags"] == []
+    assert m["sectors"][0]["flags"]                                                     # 有提示的行业排前面
+
+
+# ---------------------------------------------------------------- 接口：改券商名、事件、卡片上的行业提示
+def test_api_rename_events_and_compare(app, monkeypatch):  # noqa: F811
+    c = TestClient(app)
+    login_as_admin(c)
+    svc = app.state.quotes
+    up = lambda broker, date, rows: c.post("/api/quotes/upload", params={"broker": broker, "date": date}, content=long_book(rows))   # noqa: E731
+    row = lambda code, name, m1, m3: [code, name, "van", "100%", m1, "", m3, "", "", 500]                                         # noqa: E731
+    assert up("某券商", DAYS[2], [row("000001.SZ", "甲股份", "3.00%", "6.00%"), row("600000.SH", "乙股份", "4.00%", "7.00%")]).status_code == 200
+    assert up("某券商", DAYS[3], [row("000001.SZ", "甲股份", "6.00%", "6.20%")]).status_code == 200            # 近月猛涨；乙停报
+    assert up("国君", DAYS[3], [row("000001.SZ", "甲股份", "3.10%", "6.10%")]).status_code == 200
+
+    # 改名：历史两份一起改；撞名不让改
+    assert c.post("/api/quotes/rename", json={"old": "某券商", "new": "国君"}).status_code == 422
+    assert c.post("/api/quotes/rename", json={"old": "没有这家", "new": "x"}).status_code == 404
+    assert c.post("/api/quotes/rename", json={"old": "某券商", "new": "华泰"}).json() == {"ok": True, "days": 2}
+    d = c.get("/api/quotes").json()
+    assert {b["broker"] for b in d["brokers"]} == {"华泰", "国君"} and {x["broker"] for x in d["compare"]} == {"华泰", "国君"}
+    assert next(b for b in d["brokers"] if b["broker"] == "华泰")["prev_date"] == DAYS[2]        # 改名后还接得上它上一份
+    assert d["sectors"][0]["broker"] == "华泰" and d["sectors"][0]["overall"]["dropped"] == 1 and not d["events_synced"]
+    comp = {x["broker"]: x for x in d["compare"]}
+    assert comp["国君"]["cheapest"] == 1 and comp["华泰"]["cheapest"] == 0 and comp["华泰"]["compared"] == 1      # 3 个月：6.10% 比 6.20% 便宜
+    near = [a for a in d["anomalies"] if a["type"] == "near"]
+    assert not near                                                # 一家只有一只票，没有“一般水平”可比：rel = 1
+
+    # 事件：假的 iFinD。解禁来自问财，公告只给“近月特别贵”的票查
+    monkeypatch.setattr(A, "NEAR_RATIO", 0.99)                     # 让上面那只票算“近月特别贵”，好测公告
+    asked = []
+
+    class Client:
+        def call(self, endpoint, body):
+            asked.append(body["codes"])
+            return {"tables": [{"table": {"reportDate": ["2026-11-18"], "reportTitle": ["股票交易异常波动的公告"], "pdfURL": ["u"]}}]}
+    monkeypatch.setattr("sixiang.picks.wencai.ask", lambda client, question: {
+        "股票代码": ["000001.SZ", "600519.SH", "000001.SZ"], "解禁日期": ["2026-12-05", "2026-12-08", "2027-02-20"],
+        "实际解禁比例": [12.5, 30.0, 4.0], "解禁股类型": ["定向增发机构配售股份", "首发原股东限售股份", "股权激励限售股份"]})
+    svc._ifind = lambda: Client()
+    r = svc.sync_events(DAYS[3])
+    assert r["ok"] and r["unlocks"] == 3 and r["notices"] >= 1 and "000001.SZ" in asked
+    d = c.get("/api/quotes").json()
+    assert d["events_synced"] and [(u["code"], u["value"]) for u in d["unlocks"]] == [("sz000001", 12.5)]      # 只列有报价的票、一个月内的
+    near = next(a for a in d["anomalies"] if a["type"] == "near" and a["code"] == "sz000001")
+    assert "一个月内有解禁 12.5%（12-05）" in near["text"] and "股票交易异常波动的公告" in near["text"]
+    s = c.get("/api/quotes/stock/sz000001").json()
+    assert [u["event_date"] for u in s["unlocks"]] == ["2026-12-05", "2027-02-20"]
+    v3 = next(v for v in s["vols"] if v["tenor"] == 3)
+    assert (v3["best_broker"], v3["next_broker"], v3["next_fee"]) == ("国君", "华泰", 0.062)
+    assert c.get("/api/quotes/jobs").json()["events"]["ok"] is True

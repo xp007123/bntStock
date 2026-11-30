@@ -21,6 +21,7 @@ export const ASK_TABS = [
 export const ADMIN_TABS = [
   { to: '/admin', label: '用户与数据', match: (p: string) => p === '/admin' },
   { to: '/admin/personas', label: '角色管理' },
+  { to: '/admin/quotes', label: '券商报价' },
 ]
 export const PICK_TABS = [
   { to: '/picks', label: '策略名单' },

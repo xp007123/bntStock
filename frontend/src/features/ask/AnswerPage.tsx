@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowUpRight, Share2 } from 'lucide-react'
-import { type Answer, type AskKind, ApiError, type Judgment, sealJudgment, type Stance, useAsk } from '../../api/client'
+import { type Answer, type AskKind, ApiError, type Judgment, sealJudgment, type Stance, useAsk, useMe, useQuoteAsk } from '../../api/client'
 import HomeResearchPet from '../../components/xiaosi/HomeResearchPet'
 import type { PetStatus } from '../../components/xiaosi/ResearchPet'
 import Verdict from '../../components/Verdict'
@@ -179,6 +179,7 @@ function AnswerView({ a, feePct, pending }: { a: Answer; feePct: number; pending
             </div>
           </section>
 
+          {option && <BrokerQuotes code={a.code} horizon={a.horizon} fee={a.fee!} disabled={pending} onPick={follow} />}
           {!index && <InviteCard code={a.code} name={a.name} />}
           {!index && <SealPanel key={`${a.kind}-${a.code}-${a.horizon}-${a.fee}`} a={a} disabled={pending} onSealed={sealedNow} />}
         </aside>
@@ -258,6 +259,32 @@ function SealPanel({ a, disabled, onSealed }: { a: Answer; disabled: boolean; on
           {error && <p className="ask-keep-error">{error}</p>}
         </>
       )}
+    </section>
+  )
+}
+
+/** 管理员才看得到：这只票最近一份券商报价里的平值期权费，点一下按那个期限和价格重新问。 */
+function BrokerQuotes({ code, horizon, fee, disabled, onPick }: { code: string; horizon: number; fee: number; disabled: boolean; onPick: (h: number, fee?: number) => void }) {
+  const me = useMe()
+  const q = useQuoteAsk(code, !!me.data?.is_admin)
+  const d = q.data?.quotes
+  if (!me.data?.is_admin || !d) return null
+  return (
+    <section className="card ask-quotes">
+      <div className="ask-quotes-head"><b>券商报价</b><span className="tag night">内部</span><small>各家最近一份 · 平值看涨</small></div>
+      <ul>
+        {d.items.map(x => {
+          const on = x.horizon === horizon && Math.abs(x.fee - fee) < 1e-6
+          return (
+            <li key={`${x.broker}-${x.tenor}`}>
+              <button disabled={disabled || on} aria-pressed={on} onClick={() => onPick(x.horizon, Number((x.fee * 100).toFixed(2)))}>
+                <span>{x.tenor} 个月 · {x.broker}{x.date && <small> {x.date.slice(5)}</small>}</span><b className="num">{(x.fee * 100).toFixed(2)}%{x.floor ? '*' : ''}</b>
+              </button>
+            </li>
+          )
+        })}
+      </ul>
+      <small className="muted">点一下按这个期限和价格重新算。带 * 的是保底价。</small>
     </section>
   )
 }

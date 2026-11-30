@@ -17,9 +17,12 @@ import RoomsPage from '../features/rooms/RoomsPage'
 import PersonasPage from '../features/rooms/PersonasPage'
 import PersonaPage from '../features/rooms/PersonaPage'
 import PersonaAdminPage from '../features/admin/PersonaAdminPage'
+import AdminQuotesPage from '../features/admin/AdminQuotesPage'
 import PickBoardPage from '../features/picks/PickBoardPage'
 import PicksPage from '../features/picks/PicksPage'
 import PickRecordPage from '../features/picks/PickRecordPage'
+import QuotesPage from '../features/quotes/QuotesPage'
+import QuoteStockPage from '../features/quotes/QuoteStockPage'
 import MePage from '../features/me/MePage'
 import PatternsPage from '../features/patterns/PatternsPage'
 import NewPatternPage from '../features/patterns/NewPatternPage'
@@ -39,6 +42,8 @@ export const router = createBrowserRouter([
       { path: 'stocks', element: <Navigate to={`/stocks/${DEFAULT_STOCK}`} replace /> },
       { path: 'stocks/:code', element: <StockPage /> },
       { path: 'picks', element: <PickBoardPage /> },
+      { path: 'picks/quotes', element: <RequireAuth admin><QuotesPage /></RequireAuth> },
+      { path: 'picks/quotes/:code', element: <RequireAuth admin><QuoteStockPage /></RequireAuth> },
       { path: 'picks/:strategy', element: <PicksPage /> },
       { path: 'picks/:strategy/record', element: <PickRecordPage /> },
       { path: 'me', element: <MePage /> },
@@ -55,6 +60,7 @@ export const router = createBrowserRouter([
       { path: 'personas/:id', element: <PersonaPage /> },
       { path: 'admin', element: <RequireAuth admin><AdminPage /></RequireAuth> },
       { path: 'admin/personas', element: <RequireAuth admin><PersonaAdminPage /></RequireAuth> },
+      { path: 'admin/quotes', element: <RequireAuth admin><AdminQuotesPage /></RequireAuth> },
       { path: '*', element: <Navigate to="/" replace /> },
     ],
   },

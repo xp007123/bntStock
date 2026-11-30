@@ -569,3 +569,102 @@ export const usePickStats = (strategy: string) =>
   useQuery({ queryKey: ['picks', strategy, 'stats'], queryFn: () => get<PickStats | PickSimStats>(`/picks/${strategy}/stats`), staleTime: 5 * 60_000 })
 export const useStockPick = (code: string) =>
   useQuery({ queryKey: ['picks', 'stock', code], queryFn: () => get<{ pick: StockPick | null }>(`/picks/stock/${code}`), staleTime: 60_000 })
+
+// ---------------------------------------------------------------- 券商期权报价（只给管理员看）
+
+export type QuoteAnomalyType = 'cheap' | 'rich' | 'jump_up' | 'jump_down' | 'tier' | 'split' | 'near' | 'odd' | 'dropped' | 'new'
+export type QuoteAnomaly = {
+  code: string; name: string | null; kind: 'stock' | 'etf' | null; type: QuoteAnomalyType; label: string
+  value: number | null; text: string; tenor?: number; broker?: string
+  /** 报价日收盘到现在最新收盘，这只票涨了多少 */
+  since: { from: string; to: string; days: number; ret: number } | null
+}
+export type QuoteMark = { date: string; code: string; user_id: number; username: string; tag: QuoteMarkTag; note: string | null; created_at: string }
+export type QuoteMarkTag = '关注' | '能做' | '不碰'
+export const QUOTE_MARK_TAGS: QuoteMarkTag[] = ['关注', '能做', '不碰']
+export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at: string; uploaded_by: string | null; prev_date: string | null }
+export type QuoteParams = {
+  cheap: number; rich: number; jump_rel: number; jump_abs: number; split_ratio: number; split_abs: number; floor_min: number
+  level_min: number; segments: number; tier_min: number; near_ratio: number; odd_abs: number; sector_min: number; sector_rate: number; sector_times: number
+}
+/** 一家券商和别家比：平时贵贱（报价 ÷ 各家中间价的中位数）、几家都报的票里它最便宜的有几只、按档报的票有几只。 */
+export type QuoteBrokerCompare = {
+  broker: string; codes: number; stocks: number; etfs: number; cheapest: number; compared: number; tiered: number; odd: number
+  levels: { tenor: number; level: number; n: number; used: boolean; low: number | null; high: number | null }[]
+}
+export type QuoteSectorRow = { sector: string; n: number; dropped: number; dropped_rate: number; raised: number; raised_rate: number; cut: number; cut_rate: number; flags: ('dropped' | 'raised' | 'cut')[] }
+/** 一家券商和它上一份比，按行业汇总。 */
+export type QuoteSectorMoves = {
+  broker: string; prev_date: string; floor: { prev: number; now: number } | null
+  overall: { n: number; dropped: number; raised: number; cut: number; new: number; dropped_rate: number; raised_rate: number; cut_rate: number }
+  sectors: QuoteSectorRow[]
+}
+export type QuoteUnlock = { code: string; name: string | null; event_date: string; value: number | null; text: string | null; near: number | null; ratio: number | null }
+export type QuoteDay = {
+  date: string | null; dates: string[]; brokers: QuoteBroker[]; codes?: number; stocks?: number; etfs?: number; floor_rows?: number
+  anomalies: QuoteAnomaly[]; counts: Partial<Record<QuoteAnomalyType, number>>; marks: QuoteMark[]
+  stats?: {
+    ratio_hist: { lo: number; n: number }[]; median_ratio: number | null
+    level: { date: string; broker: string; m1: number | null; m3: number | null }[]
+    since_by_type: { type: QuoteAnomalyType; label: string; n: number; mean: number; up: number }[]
+    near_base?: number | null
+  }
+  rv_asof?: string | null; data_end?: string | null
+  params: QuoteParams; types: Record<QuoteAnomalyType, string>
+  compare: QuoteBrokerCompare[]; sectors: QuoteSectorMoves[]; unlocks: QuoteUnlock[]; events_synced: boolean
+}
+export type QuoteCard = {
+  date: string | null; brokers: number; codes: number; flagged: number; marked: number; median_ratio?: number | null; sector_alerts?: string[]
+  counts: Partial<Record<QuoteAnomalyType, number>>
+  stars: { code: string; name: string; label: string; type: QuoteAnomalyType; value: number | null }[]
+}
+export type QuoteStock = {
+  code: string; name: string | null; kind: 'stock' | 'etf' | null; date: string | null
+  quotes: { broker: string; strike: number; tenor: number; fee: number; floor: boolean; cap: number | null }[]
+  vols: { tenor: number; rv: number | null; best_fee: number | null; best_broker: string | null; next_fee: number | null; next_broker: string | null; iv: number | null; ratio: number | null }[]
+  unlocks?: { event_date: string; value: number | null; text: string | null }[]
+  history: { date: string; broker: string; tenor: number; fee: number }[]
+  anomalies: QuoteAnomaly[]; marks: QuoteMark[]
+}
+export type QuoteJobStatus = {
+  feishu: { broker: string; url: string; sheet: string; running?: boolean; ok?: boolean; message?: string; at?: string; date?: string; count?: number; skipped?: boolean }[]
+  etf: { running?: boolean; ok?: boolean; message?: string; at?: string; etfs?: number; rows?: number; data_end?: string | null } | null
+  events?: { running?: boolean; ok?: boolean; message?: string; at?: string } | null
+}
+export type QuoteAsk = { date: string; items: { broker: string; date: string; tenor: number; horizon: number; fee: number; floor: boolean }[] }
+
+export const useQuoteCard = (enabled: boolean) =>
+  useQuery({ queryKey: ['quotes', 'card'], queryFn: () => get<QuoteCard>('/quotes/card'), enabled, staleTime: 60_000 })
+export const useQuoteDay = (date?: string) =>
+  useQuery({ queryKey: ['quotes', 'day', date ?? 'latest'], queryFn: () => get<QuoteDay>('/quotes', { date }), placeholderData: keepPreviousData, staleTime: 30_000 })
+export const useQuoteStock = (code: string, date?: string) =>
+  useQuery({ queryKey: ['quotes', 'stock', code, date ?? 'latest'], queryFn: () => get<QuoteStock>(`/quotes/stock/${code}`, { date }), staleTime: 30_000 })
+export const useQuoteNotices = (code: string, date: string | null | undefined, enabled: boolean) =>
+  useQuery({ queryKey: ['quotes', 'notices', code, date], queryFn: () => get<{ items: { date: string; title: string; url: string }[]; message?: string }>(`/quotes/stock/${code}/notices`, { date: date! }),
+             enabled: enabled && !!date, staleTime: 10 * 60_000 })
+export const useQuoteJobs = () =>
+  useQuery({ queryKey: ['quotes', 'jobs'], queryFn: () => get<QuoteJobStatus>('/quotes/jobs'), refetchInterval: 5_000 })
+export const useQuoteAsk = (code: string, enabled: boolean) =>
+  useQuery({ queryKey: ['quotes', 'ask', code], queryFn: () => get<{ quotes: QuoteAsk | null }>(`/quotes/ask/${code}`), enabled: enabled && !!code, staleTime: 60_000 })
+
+export const markQuote = (body: { date: string; code: string; tag: QuoteMarkTag; note?: string | null }) => post<{ ok: boolean }>('/quotes/marks', body)
+export const unmarkQuote = (date: string, code: string) => post<{ ok: boolean }>('/quotes/marks/remove', { date, code })
+export const removeQuoteDay = (date: string, broker: string) => post<{ ok: boolean }>('/quotes/remove', { date, broker })
+export const runQuoteJob = (what: 'feishu' | 'etf' | 'events') => post<{ state: string }>(`/quotes/jobs/${what}`, {})
+export const renameQuoteBroker = (old: string, name: string) => post<{ ok: boolean; days: number }>('/quotes/rename', { old, new: name })
+
+/** 上传报价表：请求体就是文件本身（不走 multipart）。 */
+export async function uploadQuoteFile(file: File, broker: string, date?: string) {
+  const q = new URLSearchParams({ broker, filename: file.name, ...(date ? { date } : {}) })
+  const res = await fetch(`/api/quotes/upload?${q}`, { method: 'POST', credentials: 'same-origin', body: file,
+                                                       headers: { 'Content-Type': 'application/octet-stream' } })
+  if (!res.ok) {
+    let message = res.statusText
+    try { const d = (await res.json()).detail; if (typeof d === 'string') message = d } catch { /* 非 JSON */ }
+    throw new ApiError(res.status, message)
+  }
+  return res.json() as Promise<{ date: string; broker: string; count: number; codes: number; sheets: string[]; unquoted: number }>
+}
+export type QuoteUploadDay = { date: string; broker: string; source: 'excel' | 'feishu'; filename: string | null; count: number; uploaded_at: string; uploaded_by: string | null }
+export const useQuoteUploads = () =>
+  useQuery({ queryKey: ['quotes', 'uploads'], queryFn: () => get<{ items: QuoteUploadDay[] }>('/quotes/uploads'), staleTime: 30_000 })

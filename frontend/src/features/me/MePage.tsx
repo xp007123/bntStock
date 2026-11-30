@@ -37,7 +37,7 @@ export default function MePage() {
     { to: '/rooms', icon: MessagesSquare, title: '聊过的群', note: '记录都在，随时回去接着聊' },
     { to: '/records', icon: FlaskConical, title: '我验证过的方法', note: '自己调过参数、跑过的方法' },
     { to: '/picks', icon: Zap, title: '策略名单', note: '每个交易日出的选股名单' },
-    ...(me.data.is_admin ? [{ to: '/admin', icon: Shield, title: '管理后台', note: '用户审核、数据同步、角色管理' }] : []),
+    ...(me.data.is_admin ? [{ to: '/admin', icon: Shield, title: '管理后台', note: '用户审核、数据同步、角色管理、券商报价上传' }] : []),
   ]
 
   return (
