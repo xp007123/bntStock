@@ -1,4 +1,4 @@
-/* 券商报价异常（内部） */
+/* 香草报价分析（券商场外期权报价） */
 .quotes .small, .qt-stock .small { font-size: 12.5px; line-height: 1.6; }
 .quotes .error, .qt-stock .error { color: var(--up); }
 .quotes h3, .qt-stock h3 { margin: 0 0 8px; font-size: 14px; font-weight: 600; color: var(--ink); }

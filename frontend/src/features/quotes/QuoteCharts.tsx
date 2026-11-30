@@ -27,7 +27,7 @@ function useChart(option: echarts.EChartsCoreOption, deps: unknown[]) {
 }
 
 /** 报价折合的波动率 ÷ 实际波动：每 0.1 一档有多少只票。两条竖线是“偏便宜”“偏贵”的门槛。 */
-export function RatioHist({ hist, cheap, rich }: { hist: { lo: number; n: number }[]; cheap: number; rich: number }) {
+export function RatioHist({ hist, cheap, rich }: { hist: { lo: number; n: number }[]; cheap?: number; rich?: number }) {
   const ref = useChart({
     animation: false, textStyle: { fontFamily: P.sans },
     grid: { left: 40, right: 12, top: 16, bottom: 28 },
@@ -39,7 +39,7 @@ export function RatioHist({ hist, cheap, rich }: { hist: { lo: number; n: number
     yAxis: { type: 'value', ...axis, splitLine: { lineStyle: { color: P.line } } },
     series: [{
       type: 'bar', barCategoryGap: '12%',
-      data: hist.map(h => ({ value: h.n, itemStyle: { color: h.lo + 0.05 <= cheap ? P.series[1] : h.lo + 0.05 >= rich ? P.series[2] : P.faint, borderRadius: [3, 3, 0, 0] } })),
+      data: hist.map(h => ({ value: h.n, itemStyle: { color: cheap != null && h.lo + 0.05 <= cheap ? P.series[1] : rich != null && h.lo + 0.05 >= rich ? P.series[2] : P.faint, borderRadius: [3, 3, 0, 0] } })),
     }],
   }, [hist, cheap, rich])
   return <div ref={ref} className="qt-chart" />

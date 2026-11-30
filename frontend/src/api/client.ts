@@ -570,7 +570,7 @@ export const usePickStats = (strategy: string) =>
 export const useStockPick = (code: string) =>
   useQuery({ queryKey: ['picks', 'stock', code], queryFn: () => get<{ pick: StockPick | null }>(`/picks/stock/${code}`), staleTime: 60_000 })
 
-// ---------------------------------------------------------------- 券商期权报价（只给管理员看）
+// ---------------------------------------------------------------- 香草报价分析（券商场外期权报价）：登录用户能看，上传和管理要管理员
 
 export type QuoteAnomalyType = 'cheap' | 'rich' | 'jump_up' | 'jump_down' | 'tier' | 'split' | 'near' | 'odd' | 'dropped' | 'new'
 export type QuoteAnomaly = {
@@ -582,7 +582,7 @@ export type QuoteAnomaly = {
 export type QuoteMark = { date: string; code: string; user_id: number; username: string; tag: QuoteMarkTag; note: string | null; created_at: string }
 export type QuoteMarkTag = '关注' | '能做' | '不碰'
 export const QUOTE_MARK_TAGS: QuoteMarkTag[] = ['关注', '能做', '不碰']
-export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at: string; uploaded_by: string | null; prev_date: string | null }
+export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at?: string; uploaded_by?: string | null; prev_date: string | null }
 export type QuoteParams = {
   cheap: number; rich: number; jump_rel: number; jump_abs: number; split_ratio: number; split_abs: number; floor_min: number
   level_min: number; segments: number; tier_min: number; near_ratio: number; odd_abs: number; sector_min: number; sector_rate: number; sector_times: number
@@ -610,7 +610,8 @@ export type QuoteDay = {
     near_base?: number | null
   }
   rv_asof?: string | null; data_end?: string | null
-  params: QuoteParams; types: Record<QuoteAnomalyType, string>
+  /** 具体门槛：只有管理员拿得到 */
+  params?: QuoteParams; types: Record<QuoteAnomalyType, string>
   compare: QuoteBrokerCompare[]; sectors: QuoteSectorMoves[]; unlocks: QuoteUnlock[]; events_synced: boolean
 }
 export type QuoteCard = {

@@ -10,7 +10,7 @@ import './admin.css'
 const today = () => new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10)     // 北京时间的今天
 const fmt = (iso: string) => new Date(iso).toLocaleString('zh-CN', { hour12: false, month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' })
 
-/** 管理后台 · 券商报价：每天上传各家券商的报价表，看今天哪家还没传，删掉传错的。异常和统计在“选股 → 报价异常”。 */
+/** 管理后台 · 券商报价：每天上传各家券商的报价表，看今天哪家还没传，删掉传错的。分析页在“选股 → 香草报价分析”。 */
 export default function AdminQuotesPage() {
   const qc = useQueryClient()
   const uploads = useQuoteUploads()
@@ -36,7 +36,7 @@ export default function AdminQuotesPage() {
       <SubNav items={ADMIN_TABS} />
       <header className="pt-head">
         <h1>券商报价</h1>
-        <p className="muted">每个交易日把各家券商发来的报价表传上来；飞书上的报价表系统会自动读。异常和统计在 <Link to="/picks/quotes">选股 → 报价异常<ArrowRight size={12} /></Link></p>
+        <p className="muted">每个交易日把各家券商发来的报价表传上来；飞书上的报价表系统会自动读。分析页在 <Link to="/picks/quotes">选股 → 香草报价分析<ArrowRight size={12} /></Link></p>
       </header>
 
       <section className="card">

@@ -1,4 +1,4 @@
-"""券商期权报价：入库、找异常、统计、给问期权用。只给内部（管理员）看。"""
+"""香草报价分析（券商场外期权报价）：入库、找异常、统计、给问期权用。登录用户能看；上传和管理只有管理员能做（见 api/routes/quotes.py）。"""
 from __future__ import annotations
 
 import datetime as dt

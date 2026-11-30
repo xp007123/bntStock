@@ -21,7 +21,7 @@ export default function QuoteStockPage() {
   const s = q.data
   return (
     <div className="qt-stock">
-      <Link to={`/picks/quotes${date ? `?date=${date}` : ''}`} className="back"><ArrowLeft size={14} />报价异常</Link>
+      <Link to={`/picks/quotes${date ? `?date=${date}` : ''}`} className="back"><ArrowLeft size={14} />香草报价分析</Link>
       {q.isLoading ? <div className="state">读取中…</div>
         : q.isError ? <div className="state error">{q.error.message}</div>
         : !s?.date || s.quotes.length === 0 ? <div className="state">这只票在 {date ?? '最近一份'} 报价里没有。</div>
@@ -43,7 +43,6 @@ function StockView({ s }: { s: QuoteStock }) {
       <header className="qt-stock-head fade-in">
         <h1>{s.name ?? displayCode(s.code)}</h1>
         <span className="muted">{displayCode(s.code)}{s.kind === 'etf' ? ' · ETF' : ''} · {s.date} 的报价</span>
-        <span className="tag night">内部</span>
         {s.anomalies.map(a => <span key={a.type + (a.broker ?? '')} className={`qt-tag qt-t-${a.type}`} title={a.text}>{a.label}</span>)}
       </header>
 

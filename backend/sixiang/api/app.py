@@ -64,7 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     pick_schedules = [PickSchedule(pick_service, os.environ["SIXIANG_PICKS_AT"], ["sjm"]),
                       PickSchedule(pick_service, os.environ.get("SIXIANG_WENGE_AT", "09:26:30"), ["wenge"]),
                       PoolSchedule(pick_service, os.environ.get("SIXIANG_WENGE_POOL_AT", "16:30"))] if os.environ.get("SIXIANG_PICKS_AT") else []
-    # 券商期权报价（只给管理员看）。设了 SIXIANG_QUOTES_AT 才会每天自动读飞书报价表、收盘后补 ETF 日线
+    # 香草报价分析（券商场外期权报价）。设了 SIXIANG_QUOTES_AT 才会每天自动读飞书报价表、收盘后补 ETF 日线
     quote_service = QuoteService(QuoteStore(engine), market_store, EtfStore(settings.data_dir / "etf"), ifind=_ifind_factory())
     if os.environ.get("SIXIANG_QUOTES_AT"):
         quote_service.auto_events = True             # 报价进来后自动查解禁和公告
@@ -105,7 +105,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(auth.router)
     app.include_router(admin.router)
     app.include_router(admin_personas.router)
-    app.include_router(quotes.router)                     # 自带管理员校验
+    app.include_router(quotes.router)                     # 自带登录校验；上传和管理要管理员
     app.include_router(market.router, dependencies=[Depends(current_user)])
     app.include_router(patterns.router, dependencies=[Depends(current_user)])
     app.include_router(ask.router, dependencies=[Depends(current_user)])

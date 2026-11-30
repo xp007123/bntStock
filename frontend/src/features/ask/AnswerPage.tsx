@@ -263,15 +263,15 @@ function SealPanel({ a, disabled, onSealed }: { a: Answer; disabled: boolean; on
   )
 }
 
-/** 管理员才看得到：这只票最近一份券商报价里的平值期权费，点一下按那个期限和价格重新问。 */
+/** 这只票在各家券商最近一份报价里的平值期权费，点一下按那个期限和价格重新问。没有报价时不显示。 */
 function BrokerQuotes({ code, horizon, fee, disabled, onPick }: { code: string; horizon: number; fee: number; disabled: boolean; onPick: (h: number, fee?: number) => void }) {
   const me = useMe()
-  const q = useQuoteAsk(code, !!me.data?.is_admin)
+  const q = useQuoteAsk(code, !!me.data)
   const d = q.data?.quotes
-  if (!me.data?.is_admin || !d) return null
+  if (!d) return null
   return (
     <section className="card ask-quotes">
-      <div className="ask-quotes-head"><b>券商报价</b><span className="tag night">内部</span><small>各家最近一份 · 平值看涨</small></div>
+      <div className="ask-quotes-head"><b>券商报价</b><small>各家最近一份 · 平值看涨</small></div>
       <ul>
         {d.items.map(x => {
           const on = x.horizon === horizon && Math.abs(x.fee - fee) < 1e-6

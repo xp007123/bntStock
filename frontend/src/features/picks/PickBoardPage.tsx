@@ -9,7 +9,7 @@ export default function PickBoardPage() {
   const q = usePickStrategies()
   const items = q.data?.items ?? []
   const me = useMe()
-  const quotes = useQuoteCard(!!me.data?.is_admin)        // 券商报价异常：只有管理员看得到
+  const quotes = useQuoteCard(!!me.data)                  // 香草报价分析：和各个策略并排的一张卡
   return (
     <div className="picks">
       <SubNav items={PICK_TABS} />

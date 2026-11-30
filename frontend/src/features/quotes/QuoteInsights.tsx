@@ -89,18 +89,20 @@ export function SectorMoves({ d }: { d: QuoteDay }) {
         )
       })}
       <p className="small muted">
-        行业里上一份至少 {d.params.sector_min} 只，比例到 {pct0(d.params.sector_rate)}，而且至少是这家整体比例的 {d.params.sector_times} 倍，才提示。ETF 单算一类。
+        {d.params
+          ? <>行业里上一份至少 {d.params.sector_min} 只，比例到 {pct0(d.params.sector_rate)}，而且至少是这家整体比例的 {d.params.sector_times} 倍，才提示。ETF 单算一类。</>
+          : <>一个行业里的票被这家券商成片停报或涨价、明显高于它整体的比例时才提示。ETF 单算一类。</>}
       </p>
     </section>
   )
 }
 
 /** 一个月内有限售解禁的票：解禁多大，券商给近月加价了没有。 */
-export function Unlocks({ d }: { d: QuoteDay }) {
+export function Unlocks({ d, admin = false }: { d: QuoteDay; admin?: boolean }) {
   if (!d.events_synced) return (
     <section className="card">
       <h2 className="card-title">一个月内有解禁的票</h2>
-      <div className="state">这一天还没查过解禁。在上面“自动取数”里点“解禁和公告 · 现在查”。</div>
+      <div className="state">这一天还没查过解禁。{admin && '在上面“自动取数”里点“解禁和公告 · 现在查”。'}</div>
     </section>
   )
   const base = d.stats?.near_base

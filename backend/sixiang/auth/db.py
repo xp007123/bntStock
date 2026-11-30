@@ -202,7 +202,7 @@ pick_pools = Table(
     Column("created_at", DateTime(), nullable=False),
 )
 
-# 券商场外期权报价（内部用）。quote_days 记“这家券商这一天的报价进来没有、多少条、从哪来”。
+# 券商场外期权报价（香草报价分析）。quote_days 记“这家券商这一天的报价进来没有、多少条、从哪来”。
 quote_days = Table(
     "quote_days", metadata,
     Column("date", String(10), primary_key=True),             # 报价日

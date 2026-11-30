@@ -1,4 +1,4 @@
-"""券商期权报价：两种表格式的解析、反推波动率、异常识别、接口（只给管理员）。全部不联网。"""
+"""香草报价分析：几种表格式的解析、反推波动率、异常识别、接口（用户能看，管理员才能上传和管理）。全部不联网。"""
 from __future__ import annotations
 
 import io
@@ -140,7 +140,12 @@ def test_api_admin_only_upload_mark_and_ask(app):  # noqa: F811
     c = TestClient(app)
     app.state.auth.register("用户", "13900000000", "user1234", "user1234", status="active")
     assert c.post("/api/auth/login", json={"account": "用户", "password": "user1234"}).status_code == 200
-    assert c.get("/api/quotes/card").status_code == 403 and c.get("/api/quotes/ask/sz000001").status_code == 403
+    # 普通用户：能看，不能上传、删除、改名、触发取数
+    assert c.get("/api/quotes/card").json()["date"] is None and c.get("/api/quotes/ask/sz000001").json() == {"quotes": None}
+    assert c.post("/api/quotes/upload", params={"broker": "x", "date": DAYS[2]}, content=b"x").status_code == 403
+    assert [c.get(u).status_code for u in ("/api/quotes/uploads", "/api/quotes/jobs")] == [403, 403]
+    assert [c.post(u, json=b).status_code for u, b in (("/api/quotes/jobs/feishu", {}), ("/api/quotes/remove", {"date": DAYS[2], "broker": "x"}),
+                                                        ("/api/quotes/rename", {"old": "a", "new": "b"}))] == [403, 403, 403]
     c.cookies.clear()
     login_as_admin(c)
     assert c.get("/api/quotes/card").json()["date"] is None
@@ -178,6 +183,20 @@ def test_api_admin_only_upload_mark_and_ask(app):  # noqa: F811
     ask = c.get("/api/quotes/ask/SZ000001").json()["quotes"]
     assert ask["date"] == DAYS[3] and [(i["broker"], i["horizon"], i["fee"]) for i in ask["items"]] == [   # 按期限、再按价格从低到高
         ("国君", 21, 0.031), ("甲证券", 21, 0.04), ("甲证券", 63, 0.06), ("国君", 63, 0.096)]
+
+    # 换成普通用户：看得到报价和异常，但没有门槛、行情日期、谁传的；标记只看到自己的
+    admin_cookies = dict(c.cookies)
+    c.cookies.clear()
+    assert c.post("/api/auth/login", json={"account": "用户", "password": "user1234"}).status_code == 200
+    u = c.get("/api/quotes").json()
+    assert u["date"] == DAYS[3] and len(u["anomalies"]) == len(d["anomalies"]) and u["marks"] == []
+    assert not {"params", "rv_asof", "data_end"} & set(u) and "uploaded_by" not in u["brokers"][0]
+    assert c.get("/api/quotes/stock/sz000001").json()["marks"] == [] and c.get("/api/quotes/ask/sz000001").json()["quotes"]["date"] == DAYS[3]
+    assert c.post("/api/quotes/marks", json={"date": DAYS[3], "code": "sz000001", "tag": "不碰"}).status_code == 200
+    assert [m["tag"] for m in c.get("/api/quotes").json()["marks"]] == ["不碰"] and c.get("/api/quotes/card").json()["marked"] == 1
+    c.cookies.clear()
+    c.cookies.update(admin_cookies)
+    assert {m["tag"] for m in c.get("/api/quotes").json()["marks"]} == {"能做", "不碰"}          # 管理员看得到所有人的
 
     assert c.post("/api/quotes/marks/remove", json={"date": DAYS[3], "code": "sz000001"}).status_code == 200
     assert c.post("/api/quotes/remove", json={"date": DAYS[3], "broker": "国君"}).status_code == 200
