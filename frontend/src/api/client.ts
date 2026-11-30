@@ -610,7 +610,7 @@ export type QuoteDay = {
     near_base?: number | null
   }
   rv_asof?: string | null; data_end?: string | null
-  /** 具体门槛：只有管理员拿得到 */
+  /** 判定门槛，用户和管理员都拿得到 */
   params?: QuoteParams; types: Record<QuoteAnomalyType, string>
   compare: QuoteBrokerCompare[]; sectors: QuoteSectorMoves[]; unlocks: QuoteUnlock[]; events_synced: boolean
 }

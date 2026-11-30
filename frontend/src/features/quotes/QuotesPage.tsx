@@ -15,81 +15,114 @@ import '../picks/picks.css'
 import './quotes.css'
 
 const PAGE = 60
+type Tab = 'list' | 'sector' | 'compare' | 'unlock' | 'stats'
 
-/** 香草报价分析：今天哪些票的期权报价不对劲。按票列出，能筛、能标记、能点进去看详情。上传和管理只有管理员看得到。 */
+/** 香草报价分析：今天哪些票的期权报价不对劲。上面一行是报价日和各家券商，下面用页签分开看：异常名单、按行业、券商对比、解禁、统计与口径。 */
 export default function QuotesPage() {
   const [params, setParams] = useSearchParams()
   const date = params.get('date') ?? undefined
+  const tab = (params.get('tab') as Tab) || 'list'
   const q = useQuoteDay(date)
   const d = q.data
   const admin = !!useMe().data?.is_admin
+  const go = (next: { date?: string; tab?: Tab }) => {
+    const p: Record<string, string> = {}
+    const dv = next.date ?? date
+    const tv = next.tab ?? tab
+    if (dv) p.date = dv
+    if (tv !== 'list') p.tab = tv
+    setParams(p)
+  }
+  const alerts = (d?.sectors ?? []).flatMap(b => b.sectors.filter(x => x.flags.includes('dropped') || x.flags.includes('raised')).map(x =>
+    x.flags.includes('dropped') ? `${b.broker} 撤了${x.sector} ${Math.round(x.dropped_rate * 100)}% 的报价` : `${b.broker} 给${x.sector} ${Math.round(x.raised_rate * 100)}% 的票涨了价`))
+  const tabs: { id: Tab; label: string; n?: number }[] = d?.date ? [
+    { id: 'list', label: '异常名单', n: new Set(d.anomalies.map(x => x.code)).size },
+    { id: 'sector', label: '按行业看', n: alerts.length || undefined },
+    { id: 'compare', label: '券商对比' },
+    { id: 'unlock', label: '一个月内解禁', n: d.unlocks.length || undefined },
+    { id: 'stats', label: '统计与口径' },
+  ] : []
   return (
     <div className="picks quotes">
       <SubNav items={PICK_TABS} />
-      <Link to="/picks" className="back"><ArrowLeft size={14} />策略名单</Link>
-      <header className="page-head fade-in">
-        <h1>香草报价分析</h1>
-        <p className="muted">几家券商每天的个股、ETF 场外香草看涨期权报价。系统自动挑出报得不对劲的票，你可以标记，也可以点进去看各家报价、历史和公告。</p>
+      <header className="qt-head fade-in">
+        <div>
+          <Link to="/picks" className="back"><ArrowLeft size={14} />策略名单</Link>
+          <h1>香草报价分析</h1>
+          <p className="muted">几家券商每天的个股、ETF 场外香草看涨期权报价，自动挑出报得不对劲的票。</p>
+        </div>
+        {d && d.dates.length > 0 && (
+          <label className="qt-date">报价日
+            <select value={d.date ?? ''} onChange={e => go({ date: e.target.value })} aria-label="选报价日">
+              {d.dates.map(x => <option key={x} value={x}>{x}</option>)}
+            </select>
+          </label>
+        )}
       </header>
       {q.isLoading ? <div className="state">读取中…</div>
         : q.isError ? <div className="state error">{q.error.message}</div>
         : d && (
           <>
-            <Sources d={d} admin={admin} onDate={v => setParams(v ? { date: v } : {})} />
-            {d.date ? <><SectorMoves d={d} /><BrokerCompare d={d} /><Anomalies d={d} /><Unlocks d={d} admin={admin} /><Stats d={d} /></>
-              : <div className="card state">{admin ? '还没有报价。上传一份 Excel，或者点“现在读飞书”。' : '还没有报价。'}</div>}
+            {d.date && (
+              <div className="qt-brokerline">
+                {d.brokers.map(b => <span key={b.broker}><b>{b.broker}</b>{b.codes.toLocaleString()} 只</span>)}
+                <span className="muted">共 {d.codes?.toLocaleString()} 只（个股 {d.stocks?.toLocaleString()}、ETF {d.etfs}）</span>
+              </div>
+            )}
+            {admin && <AdminTools d={d} />}
+            {!d.date ? <div className="card state">{admin ? '还没有报价。展开上面的“上传与取数”传一份。' : '还没有报价。'}</div> : (
+              <>
+                {alerts.length > 0 && tab !== 'sector' && (
+                  <button className="qt-alert" onClick={() => go({ tab: 'sector' })}>
+                    <b>行业提示</b><span>{alerts.slice(0, 3).join('；')}{alerts.length > 3 ? ` 等 ${alerts.length} 条` : ''}</span><ArrowRight size={14} />
+                  </button>
+                )}
+                <nav className="seg qt-tabs" role="tablist">
+                  {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => go({ tab: t.id })}>{t.label}{t.n ? <i>{t.n.toLocaleString()}</i> : null}</button>)}
+                </nav>
+                {tab === 'list' && <Anomalies d={d} />}
+                {tab === 'sector' && <SectorMoves d={d} />}
+                {tab === 'compare' && <BrokerCompare d={d} />}
+                {tab === 'unlock' && <Unlocks d={d} admin={admin} />}
+                {tab === 'stats' && <Stats d={d} />}
+              </>
+            )}
           </>
         )}
     </div>
   )
 }
 
-// ---------------------------------------------------------------- 数据从哪来
-function Sources({ d, admin, onDate }: { d: QuoteDay; admin: boolean; onDate: (v: string) => void }) {
+/** 上传、取数、删掉传错的一份：只有管理员看得到（接口也只让管理员用）。默认收起。 */
+function AdminTools({ d }: { d: QuoteDay }) {
   const qc = useQueryClient()
+  const uploads = useQuoteUploads()
+  const known = [...new Set((uploads.data?.items ?? []).filter(u => u.source === 'excel').map(u => u.broker))]
   async function remove(date: string, b: string) {
     if (!window.confirm(`删掉 ${b} ${date} 这份报价？删了要重新上传才能恢复。`)) return
     await removeQuoteDay(date, b)
     qc.invalidateQueries({ queryKey: ['quotes'] })
   }
   return (
-    <section className="card qt-sources">
-      <div className="qt-src-head">
-        <h2 className="card-title">报价日</h2>
-        {d.dates.length > 0 && (
-          <select value={d.date ?? ''} onChange={e => onDate(e.target.value)} aria-label="选报价日">
-            {d.dates.map(x => <option key={x} value={x}>{x}</option>)}
-          </select>
-        )}
-        {d.date && <span className="muted">{d.codes?.toLocaleString()} 只票（个股 {d.stocks}、ETF {d.etfs}）</span>}
-        {admin && <Link to="/admin/quotes" className="qt-open qt-src-admin">每天上传在管理后台<ArrowRight size={13} /></Link>}
-      </div>
+    <details className="card qt-admin" open={!d.date}>
+      <summary>上传与取数<span className="tag plain">管理员</span><Link to="/admin/quotes" className="qt-open" onClick={e => e.stopPropagation()}>管理后台<ArrowRight size={13} /></Link></summary>
       {d.brokers.length > 0 && (
         <ul className="qt-brokers">
           {d.brokers.map(b => (
             <li key={b.broker}>
-              <b>{b.broker}</b>{admin && <span className="tag plain">{b.source === 'feishu' ? '飞书自动' : 'Excel'}</span>}
+              <b>{b.broker}</b><span className="tag plain">{b.source === 'feishu' ? '飞书自动' : 'Excel'}</span>
               <span>{b.codes.toLocaleString()} 只 · {b.count.toLocaleString()} 条</span>
               <span className="muted">{b.prev_date ? `上一份 ${b.prev_date.slice(5)}` : '第一份，没有可比的'}</span>
-              {admin && <button className="icon-btn" title="删掉这份" onClick={() => remove(d.date!, b.broker)}><Trash2 size={14} /></button>}
+              <button className="icon-btn" title="删掉这份" onClick={() => remove(d.date!, b.broker)}><Trash2 size={14} /></button>
             </li>
           ))}
         </ul>
       )}
-      {admin && <AdminTools />}
-    </section>
-  )
-}
-
-/** 上传和自动取数：只有管理员看得到（接口也只让管理员用）。 */
-function AdminTools() {
-  const uploads = useQuoteUploads()
-  const known = [...new Set((uploads.data?.items ?? []).filter(u => u.source === 'excel').map(u => u.broker))]
-  return (
-    <div className="qt-src-grid">
-      <QuoteUpload known={known} />
-      <QuoteJobs />
-    </div>
+      <div className="qt-src-grid">
+        <QuoteUpload known={known} />
+        <QuoteJobs />
+      </div>
+    </details>
   )
 }
 
@@ -117,28 +150,27 @@ function Anomalies({ d }: { d: QuoteDay }) {
   }, [d.anomalies])
   const list = filter === 'all' ? rows : filter === 'marked' ? rows.filter(r => marks.has(r.code)) : rows.filter(r => r.items.some(a => a.type === filter))
   const types = Object.keys(d.types) as QuoteAnomalyType[]
+  const pick = (f: typeof filter) => { setFilter(f); setShown(PAGE) }
+  const hasSince = rows.some(r => r.since)
 
-  async function toggle(code: string, tag: QuoteMarkTag, mine: QuoteMark | undefined) {
-    if (mine?.tag === tag) await unmarkQuote(d.date!, code)
+  async function setMark(code: string, tag: QuoteMarkTag | '', mine: QuoteMark | undefined) {
+    if (!tag) await unmarkQuote(d.date!, code)
     else await markQuote({ date: d.date!, code, tag, note: mine?.note })
     qc.invalidateQueries({ queryKey: ['quotes'] })
   }
 
   return (
     <section className="card qt-list">
-      <div className="qt-list-head">
-        <h2 className="card-title">{rows.length} 只票有异常</h2>
-        <div className="seg" role="tablist">
-          <button aria-pressed={filter === 'all'} onClick={() => { setFilter('all'); setShown(PAGE) }}>全部</button>
-          {types.filter(t => d.counts[t]).map(t => (
-            <button key={t} aria-pressed={filter === t} onClick={() => { setFilter(t); setShown(PAGE) }}>{d.types[t]} {d.counts[t]}</button>
-          ))}
-          <button aria-pressed={filter === 'marked'} onClick={() => { setFilter('marked'); setShown(PAGE) }}>已标记 {rows.filter(r => marks.has(r.code)).length}</button>
-        </div>
+      <div className="qt-chips" role="tablist" aria-label="按类型筛">
+        <button aria-pressed={filter === 'all'} onClick={() => pick('all')}>全部<i>{rows.length}</i></button>
+        {types.filter(t => d.counts[t]).map(t => (
+          <button key={t} aria-pressed={filter === t} onClick={() => pick(t)}>{d.types[t].replace('报价', '').replace('券商', '')}<i>{d.counts[t]}</i></button>
+        ))}
+        <button aria-pressed={filter === 'marked'} onClick={() => pick('marked')}>我标记的<i>{rows.filter(r => marks.has(r.code)).length}</i></button>
       </div>
       <div className="table-wrap">
         <table className="qt-table">
-          <thead><tr><th>票</th><th>哪里不对劲</th><th className="num">报价日到现在</th><th>标记</th><th /></tr></thead>
+          <thead><tr><th>票</th><th>哪里不对劲</th>{hasSince && <th className="num">报价日到现在</th>}<th className="num">标记</th></tr></thead>
           <tbody>
             {list.slice(0, shown).map(r => {
               const ms = marks.get(r.code) ?? []
@@ -152,20 +184,19 @@ function Anomalies({ d }: { d: QuoteDay }) {
                   </td>
                   <td className="qt-why">
                     {r.items.map(a => (
-                      <div key={a.type + (a.broker ?? '')}><span className={`qt-tag qt-t-${a.type}`}>{a.label}</span><span>{a.text}</span></div>
+                      <div key={a.type + (a.broker ?? '')}><span className={`qt-tag qt-t-${a.type}`}>{a.label.replace('报价', '').replace('券商', '')}</span><span>{a.text}</span></div>
                     ))}
                   </td>
-                  <td className={`num ${trendClass(r.since?.ret)}`}>{r.since ? <>{fmtPct(r.since.ret, 1)}<small>{r.since.days} 个交易日</small></> : <span className="muted">—</span>}</td>
+                  {hasSince && <td className={`num ${trendClass(r.since?.ret)}`}>{r.since ? <>{fmtPct(r.since.ret, 1)}<small>{r.since.days} 个交易日</small></> : <span className="muted">—</span>}</td>}
                   <td className="qt-marks">
-                    <div className="qt-mark-btns">
-                      {QUOTE_MARK_TAGS.map(t => (
-                        <button key={t} aria-pressed={mine?.tag === t} className={`qt-mark qt-m-${t}`} onClick={() => toggle(r.code, t, mine)}>{t}</button>
-                      ))}
-                    </div>
+                    <select className={`qt-mark-sel ${mine ? 'on' : ''}`} value={mine?.tag ?? ''} aria-label="标记"
+                            onChange={e => setMark(r.code, e.target.value as QuoteMarkTag | '', mine)}>
+                      <option value="">{mine ? '取消标记' : '标记'}</option>
+                      {QUOTE_MARK_TAGS.map(t => <option key={t} value={t}>{t}</option>)}
+                    </select>
                     {others.length > 0 && <small className="muted">{others.map(m => `${m.username}：${m.tag}`).join('，')}</small>}
                     {mine?.note && <small className="muted">备注：{mine.note}</small>}
                   </td>
-                  <td><Link to={`/picks/quotes/${r.code}?date=${d.date}`} className="qt-open">展开<ArrowRight size={13} /></Link></td>
                 </tr>
               )
             })}
@@ -223,7 +254,7 @@ function Stats({ d }: { d: QuoteDay }) {
       </section>
       {!p ? <PlainRules /> : (
       <section className="card qt-rules">
-        <h2 className="card-title">怎么挑的<span className="muted">具体门槛只有管理员看得到</span></h2>
+        <h2 className="card-title">怎么挑的</h2>
         <ul className="small">
           <li><b>报价偏便宜 / 偏贵</b>：把平值期权费当成期权价格，反推出报价折合的年化波动率，和这只票近期的实际波动比（3 个月对近 60 天，没有 3 个月就看 1 个月对近 20 天）。取几家里最便宜的那个报价，≤ {p.cheap} 倍算偏便宜，≥ {p.rich} 倍算偏贵。</li>
           <li><b>比上次涨价 / 降价</b>：同一家券商和它上一份比，1 个月或 3 个月平值期权费变了 {Math.round(p.jump_rel * 100)}% 以上，且至少 {(p.jump_abs * 100).toFixed(1)} 个百分点。</li>

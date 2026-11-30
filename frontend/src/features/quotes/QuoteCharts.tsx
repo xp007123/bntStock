@@ -51,8 +51,9 @@ export function LevelTrend({ level, tenor }: { level: { date: string; broker: st
   const brokers = [...new Set(level.map(l => l.broker))]
   const ref = useChart({
     animation: false, textStyle: { fontFamily: P.sans },
-    legend: { top: 0, left: 0, icon: 'roundRect', itemWidth: 14, itemHeight: 4, textStyle: { color: P.ink2, fontSize: 12 } },
-    grid: { left: 48, right: 16, top: 32, bottom: 28 },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 14, itemHeight: 4, textStyle: { color: P.ink2, fontSize: 12 },
+              pageIconSize: 10, pageTextStyle: { color: P.muted, fontSize: 11 } },
+    grid: { left: 48, right: 16, top: 40, bottom: 28 },
     tooltip: { ...tooltip, trigger: 'axis', valueFormatter: (v: number) => (v == null ? '—' : `${(v * 100).toFixed(2)}%`) },
     xAxis: { type: 'category', data: dates, boundaryGap: dates.length < 3, ...axis, axisLabel: { ...axis.axisLabel, formatter: (v: string) => v.slice(5) } },
     yAxis: { type: 'value', scale: true, ...axis, axisLabel: { ...axis.axisLabel, formatter: (v: number) => `${(v * 100).toFixed(1)}%` }, splitLine: { lineStyle: { color: P.line } } },
@@ -72,8 +73,9 @@ export function FeeHistory({ history, tenors }: { history: { date: string; broke
   const brokers = [...new Set(history.map(h => h.broker))]
   const ref = useChart({
     animation: false, textStyle: { fontFamily: P.sans },
-    legend: { top: 0, left: 0, icon: 'roundRect', itemWidth: 14, itemHeight: 4, textStyle: { color: P.ink2, fontSize: 12 } },
-    grid: { left: 48, right: 16, top: 32, bottom: 28 },
+    legend: { type: 'scroll', top: 0, left: 0, right: 0, icon: 'roundRect', itemWidth: 14, itemHeight: 4, textStyle: { color: P.ink2, fontSize: 12 },
+              pageIconSize: 10, pageTextStyle: { color: P.muted, fontSize: 11 } },
+    grid: { left: 48, right: 16, top: 40, bottom: 28 },
     tooltip: { ...tooltip, trigger: 'axis', valueFormatter: (v: number) => (v == null ? '—' : `${(v * 100).toFixed(2)}%`) },
     xAxis: { type: 'category', data: dates, boundaryGap: dates.length < 3, ...axis, axisLabel: { ...axis.axisLabel, formatter: (v: string) => v.slice(5) } },
     yAxis: { type: 'value', scale: true, ...axis, axisLabel: { ...axis.axisLabel, formatter: (v: number) => `${(v * 100).toFixed(1)}%` }, splitLine: { lineStyle: { color: P.line } } },

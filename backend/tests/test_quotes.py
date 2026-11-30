@@ -184,13 +184,13 @@ def test_api_admin_only_upload_mark_and_ask(app):  # noqa: F811
     assert ask["date"] == DAYS[3] and [(i["broker"], i["horizon"], i["fee"]) for i in ask["items"]] == [   # 按期限、再按价格从低到高
         ("国君", 21, 0.031), ("甲证券", 21, 0.04), ("甲证券", 63, 0.06), ("国君", 63, 0.096)]
 
-    # 换成普通用户：看得到报价和异常，但没有门槛、行情日期、谁传的；标记只看到自己的
+    # 换成普通用户：看得到报价、异常和门槛，但没有行情日期、谁传的；标记只看到自己的
     admin_cookies = dict(c.cookies)
     c.cookies.clear()
     assert c.post("/api/auth/login", json={"account": "用户", "password": "user1234"}).status_code == 200
     u = c.get("/api/quotes").json()
     assert u["date"] == DAYS[3] and len(u["anomalies"]) == len(d["anomalies"]) and u["marks"] == []
-    assert not {"params", "rv_asof", "data_end"} & set(u) and "uploaded_by" not in u["brokers"][0]
+    assert not {"rv_asof", "data_end"} & set(u) and "uploaded_by" not in u["brokers"][0] and u["params"]["cheap"] == A.CHEAP
     assert c.get("/api/quotes/stock/sz000001").json()["marks"] == [] and c.get("/api/quotes/ask/sz000001").json()["quotes"]["date"] == DAYS[3]
     assert c.post("/api/quotes/marks", json={"date": DAYS[3], "code": "sz000001", "tag": "不碰"}).status_code == 200
     assert [m["tag"] for m in c.get("/api/quotes").json()["marks"]] == ["不碰"] and c.get("/api/quotes/card").json()["marked"] == 1

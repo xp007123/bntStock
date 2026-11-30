@@ -111,3 +111,48 @@
 .qt-cheapest { margin: 0; font-size: 13.5px; color: var(--ink-2); }
 .qt-rename { display: inline-flex; margin-left: 8px; }
 .qt-table td:first-child > b { white-space: nowrap; }
+
+/* ---------- 2026-11-30 布局整理：页头一行、页签、标记下拉 ---------- */
+.quotes { gap: 16px; }
+.qt-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
+.qt-head h1 { margin: 6px 0 4px; font-size: 28px; line-height: 1.3; }
+.qt-head p { margin: 0; font-size: 13.5px; }
+.qt-date { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.qt-brokerline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 13px; color: var(--ink-2); }
+.qt-brokerline > span:not(.muted) { display: inline-flex; gap: 6px; padding: 4px 12px; border-radius: var(--r-pill); background: var(--surface); box-shadow: var(--shadow); }
+.qt-brokerline b { font-weight: 600; color: var(--ink); }
+.qt-alert { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 16px; border: 0; border-radius: var(--r); background: var(--accent-softer); color: var(--ink-2); font: inherit; font-size: 13.5px; text-align: left; cursor: pointer; }
+.qt-alert b { color: var(--accent-ink); white-space: nowrap; }
+.qt-alert span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.qt-alert svg { color: var(--accent-ink); flex-shrink: 0; }
+.qt-tabs { align-self: flex-start; flex-wrap: wrap; }
+.qt-tabs button i, .qt-chips button i { font-style: normal; margin-left: 6px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.qt-admin { padding: 12px 20px; }
+.qt-admin summary { display: flex; align-items: center; gap: 10px; cursor: pointer; font-size: 13.5px; font-weight: 600; color: var(--ink); list-style: none; }
+.qt-admin summary::-webkit-details-marker { display: none; }
+.qt-admin summary .qt-open { margin-left: auto; font-weight: 500; }
+.qt-admin[open] summary { margin-bottom: 12px; }
+.qt-admin .qt-src-grid { margin-top: 12px; }
+
+/* 异常名单：类型筛选用小标签，不用大圆角条 */
+.qt-list { gap: 12px; padding-top: 16px; }
+.qt-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.qt-chips button { height: 30px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: var(--r-pill); background: var(--surface); color: var(--ink-2); font: inherit; font-size: 13px; cursor: pointer; transition: all var(--t-fast) var(--ease); }
+.qt-chips button:hover { border-color: var(--ink); }
+.qt-chips button[aria-pressed='true'] { background: var(--ink); border-color: var(--ink); color: var(--on-night); }
+.qt-chips button[aria-pressed='true'] i { color: var(--on-night-muted); }
+.qt-table td { padding: 14px 10px; }
+.qt-table.compact td { padding: 9px 10px; }
+.qt-why { max-width: 640px; }
+.qt-why div { display: grid; grid-template-columns: 84px 1fr; gap: 10px; align-items: start; }
+.qt-why div + div { margin-top: 8px; }
+.qt-why .qt-tag { justify-self: start; }
+.qt-marks { min-width: 0; width: 110px; text-align: right; }
+.qt-mark-sel { height: 30px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--muted); font: inherit; font-size: 12.5px; cursor: pointer; }
+.qt-mark-sel.on { background: var(--ink); border-color: var(--ink); color: var(--on-night); font-weight: 600; }
+.qt-mark-sel option { background: var(--surface); color: var(--ink); font-weight: 400; }
+
+/* 卡片上的行业提示 */
+.qt-card-alert { margin: -2px 0 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--accent-softer); color: var(--accent-ink); font-size: 13px; line-height: 1.5; }
+.qt-chart { height: 260px; }
+@media (max-width: 860px) { .qt-head { flex-direction: column; align-items: flex-start; } .qt-why div { grid-template-columns: 1fr; } }

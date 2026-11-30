@@ -1,7 +1,7 @@
 """香草报价分析（券商场外期权报价）。
 
 登录用户都能看、能给票打标记；上传、删除、改券商名、手动触发取数只有管理员能做。
-给普通用户的结果里不带：具体门槛（params）、行情数据算到哪天、谁传的报价、别人的标记。
+判定门槛（params）对用户公开（2026-11-30 定）。给普通用户的结果里不带：行情数据算到哪天、谁传的报价、别人的标记。
 """
 from __future__ import annotations
 
@@ -52,7 +52,7 @@ def day(request: Request, date: str | None = None, user: User = Depends(current_
     d = dict(_svc(request).day(_date(date)))
     d["marks"] = _mine(d.get("marks") or [], user)
     if not user.is_admin:
-        for k in ("params", "rv_asof", "data_end"):
+        for k in ("rv_asof", "data_end"):
             d.pop(k, None)
         d["brokers"] = [{k: v for k, v in b.items() if k not in ("uploaded_by", "uploaded_at")} for b in d.get("brokers") or []]
     return d
