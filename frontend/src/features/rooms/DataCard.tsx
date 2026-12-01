@@ -3,6 +3,7 @@ import type { RoomCard } from '../../api/client'
 import { fmtBig, fmtPct, fmtPrice, trendClass } from '../../lib/format'
 import ExposureBar from '../../components/ExposureBar'
 import { horizonText } from '../ask/horizons'
+import { Gauge } from '../market/MoodCard'
 
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
 
@@ -147,6 +148,25 @@ export default function DataCard({ card }: { card: RoomCard }) {
         <span className="data-say">{c.summary}</span>
         <ExposureBar shares={c.shares} sector={c.sector} />
         <span className="data-foot">偏{c.style} · 按最近一年每天的涨跌算，说的是过去，不是预测</span>
+      </div>
+    )
+  }
+  if (c.type === 'mood') {
+    const concepts = (c.concepts ?? []) as { name: string; zt: number; days: number }[]
+    return (
+      <div className="data-card mood">
+        <span className="data-title">情绪复盘 · {String(c.date).slice(5)} 收盘</span>
+        <span className="data-say">{c.summary}</span>
+        <Gauge label="赚钱效应" value={c.earn} kind="earn" />
+        <Gauge label="亏钱效应" value={c.lose} kind="lose" />
+        <div className="data-row">
+          <span>涨停 <em className="num up">{c.facts.zt}</em></span>
+          <span>跌停 <em className="num down">{c.facts.dt}</em></span>
+          <span>炸板率 <b className="num">{pct(c.facts.bomb)}</b></span>
+          <span>最高 <b className="num">{c.height}</b> 板{c.leaders?.length > 0 && `（${(c.leaders as string[]).join('、')}）`}</span>
+        </div>
+        {concepts.length > 0 && <span className="data-foot">涨停扎堆的题材：{concepts.map(x => `${x.name} ${x.zt} 只`).join('、')}</span>}
+        <Link to="/market" className="data-link">去大盘页看完整复盘</Link>
       </div>
     )
   }

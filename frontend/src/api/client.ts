@@ -377,6 +377,24 @@ export const useMethods = () =>
     refetchInterval: q => (q.state.data?.methods.some(m => m.status === 'queued' || m.status === 'running') ? 3000 : false),
   })
 
+// ---------------------------------------------------------------- 今天的情绪
+
+export type MoodState = 'hot' | 'split' | 'ebb' | 'ice' | 'quiet' | 'normal'
+export type MoodBoard = { name: string; zt: number; n: number; median: number }
+export type Mood = {
+  date: string; state: MoodState | null; state_name: string | null; summary: string; earn: number | null; lose: number | null
+  facts: { zt: number; dt: number; bomb: number | null; relay: number | null; promo: number | null; burn: number | null; up: number; n: number; median: number | null }
+  ladder: { height: number; first: number; levels: Record<string, number>; stocks: { code: string; name: string; streak: number }[] }
+  themes: {
+    level: string; concepts: (MoodBoard & { also: string[]; days: number })[]; covered?: number | null
+    industries: MoodBoard[]; breadth: number | null; groups: number; best: MoodBoard[]; worst: MoodBoard[]
+  } | null
+  angles: { key: string; label: string; say: string; detail: string }[]
+  after: { n: number; burn: number | null; base_burn: number | null; relay: number | null; base_relay: number | null }
+  strip: { date: string; state: MoodState | null; earn: number | null; lose: number | null; zt: number; dt: number }[]
+}
+export const useMood = () => useQuery({ queryKey: ['market', 'mood'], queryFn: () => get<Mood>('/market/mood'), staleTime: 5 * 60_000, retry: false })
+
 // ---------------------------------------------------------------- 自选押了什么
 
 /** 四块加起来是 1：跟着大盘、跟着小盘股情绪、跟着行业、它自己的事。按最近一年每天的涨跌算。 */
@@ -431,7 +449,7 @@ export type PersonaList = { available: boolean; host: Persona; items: Persona[];
 export const usePersonas = () => useQuery({ queryKey: ['personas'], queryFn: () => get<PersonaList>('/personas'), staleTime: 60_000 })
 
 /** 数据卡：角色查了数据时挂在消息下面，内容由后端按引擎结果给，不是模型写的 */
-export type RoomCard = { type: 'outlook' | 'recent' | 'financials' | 'option' | 'compare' | 'methods' | 'picks' | 'minutes' | 'limitup' | 'sector' | 'live' | 'concepts' | 'flow' | 'boards' | 'valuation' | 'news' | 'lockup' | 'dragon' | 'hot' | 'forecast' | 'market' | 'overseas' | 'breadth' | 'exposure' } & Record<string, any>
+export type RoomCard = { type: 'outlook' | 'recent' | 'financials' | 'option' | 'compare' | 'methods' | 'picks' | 'minutes' | 'limitup' | 'sector' | 'live' | 'concepts' | 'flow' | 'boards' | 'valuation' | 'news' | 'lockup' | 'dragon' | 'hot' | 'forecast' | 'market' | 'overseas' | 'breadth' | 'exposure' | 'mood' } & Record<string, any>
 /** 纪要卡：每个人的 quote 是他在群里的原话，data 是当时查到的原文；since 是纪要之后到现在的涨跌（还没有新行情时为空）。 */
 export type Minutes = {
   type: 'minutes'; code: string; name: string; asof?: string; close?: number

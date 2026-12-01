@@ -24,6 +24,14 @@ def _guard(fn, *args, **kwargs):
         raise HTTPException(404, f"未找到 {exc.args[0]}") from exc
 
 
+@router.get("/market/mood")
+def market_mood(request: Request):
+    """今天的情绪：收盘后的复盘（短线情绪、板块、钱和恐慌、风格）。数字全部由引擎从日线和附属数据算出。"""
+    from ...analysis import mood
+
+    return _guard(mood.today, _store(request))
+
+
 @router.get("/data/version")
 def data_version(request: Request):
     return _guard(_store(request).version)

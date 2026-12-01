@@ -5,6 +5,7 @@ import { useIndexDaily, useIndices } from '../../api/client'
 import KLineChart from '../../components/KLineChart'
 import SubNav, { MARKET_TABS } from '../../components/SubNav'
 import { fmtPct, fmtPrice, trendClass } from '../../lib/format'
+import MoodCard from './MoodCard'
 import './MarketPage.css'
 
 /** 全 A 行情（次要入口）：当前先提供指数概览，全市场列表在后续迁移。 */
@@ -21,6 +22,7 @@ export default function MarketPage() {
         <h1>大盘</h1>
         <p className="muted">主要指数{indices.data?.[0]?.date ? ` ${indices.data[0].date} 收盘` : ''}。点一个指数看它近一年的日 K。</p>
       </header>
+      <MoodCard />
       {indices.isError ? <div className="card state error">指数读取失败</div> : (
         <div className="index-cards stagger">
           {(indices.data ?? []).map(i => (

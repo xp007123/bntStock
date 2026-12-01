@@ -611,6 +611,33 @@ def us_overnight(ctx: ToolContext) -> ToolResult:
     return ToolResult(True, text, {"type": "overseas", "date": day, "indices": idx, "stocks": chips})
 
 
+@tool("market_mood", "查最近一个收盘日的市场情绪复盘：赚钱效应和亏钱效应各在过去一年的什么位置、今天算亢奋/分歧/退潮/冰点/冷清/平常里的哪种，涨停跌停炸板、连板高度和龙头是谁，"
+      "涨停集中在哪些题材和行业、是普涨还是分化，量能、融资、期货贴水、隔夜 VIX、大小票谁强。聊短线情绪、题材主线、打板接力、市场冷热、风险偏好的时候用。只是复盘，不是信号。", {}, [])
+def market_mood(ctx: ToolContext) -> ToolResult:
+    from ..analysis import mood
+
+    d = mood.today(ctx.store)
+    f, lad, th = d["facts"], d["ladder"], d["themes"] or {}
+    top = [s["name"] for s in lad["stocks"] if s["streak"] == lad["height"]]
+    parts = [f"{d['date']} 收盘后的情绪复盘：{d['summary']}"]
+    if d["earn"] is not None and d["lose"] is not None:
+        parts.append(f"赚钱效应在过去一年里排在 {d['earn']:.0f}/100，亏钱效应 {d['lose']:.0f}/100。")
+    parts.append(f"涨停 {f['zt']} 只、跌停 {f['dt']} 只，炸板率 {P(f['bomb'])}；昨天涨停的票今天平均 {S(f['relay'])}，晋级率 {P(f['promo'])}，大面率 {P(f['burn'])}。")
+    if top:
+        parts.append(f"最高 {lad['height']} 连板（{'、'.join(top[:3])}），两板以上的共 {sum(lad['levels'].values())} 只。")
+    if th.get("concepts"):
+        parts.append("涨停扎堆的题材：" + "；".join(f"{c['name']} {c['zt']} 只" + (f"，连着 {c['days']} 天" if c["days"] >= 2 else "") for c in th["concepts"]) + "。")
+    if th.get("industries"):
+        parts.append("涨停最多的行业：" + "、".join(f"{i['name']} {i['zt']} 只" for i in th["industries"][:3]) + f"；行业上{mood.breadth_text(th.get('breadth'))}。")
+    parts += [f"{a['label']}：{a['say']}（{a['detail']}）。" for a in d["angles"]]
+    aft = d["after"]
+    if aft["n"] >= 20 and aft["burn"] is not None:
+        parts.append(f"过去三年这种状态出现过 {aft['n']} 天，第二天的大面率平均 {P(aft['burn'])}，平时是 {P(aft['base_burn'])}：差别不大的话就别当信号。")
+    card = {"type": "mood", **{k: d[k] for k in ("date", "state", "state_name", "summary", "earn", "lose", "facts")}, "height": lad["height"], "leaders": top[:3],
+            "concepts": [{"name": c["name"], "zt": c["zt"], "days": c["days"]} for c in th.get("concepts") or []]}
+    return ToolResult(True, "".join(parts), card)
+
+
 @tool("market_breadth", "查最近一个收盘日全市场的涨跌家数：多少只涨、多少只跌、多少只涨停跌停、涨幅居中的那只涨了多少。聊赚钱效应、市场冷热的时候用。", {}, [])
 def market_breadth(ctx: ToolContext) -> ToolResult:
     snap, cur = ctx.store._current()

@@ -1,0 +1,82 @@
+"""今天的情绪：涨停、炸板、连板怎么认；状态怎么分；题材怎么挑；附属数据的时点。"""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from sixiang.analysis import mood
+
+
+def frame(rows):
+    df = pd.DataFrame(rows, columns=["code", "date", "high", "close", "prev_close", "name"])
+    df["date"] = pd.to_datetime(df["date"])
+    return df.assign(amount=1e8, first_date=pd.Timestamp("2010-01-01"), sector="银行")
+
+
+def test_flags_and_streak():
+    d = mood.prepare(frame([
+        ("sh600001", "2026-01-05", 11.0, 11.0, 10.0, "甲"),     # 涨停
+        ("sh600001", "2026-01-06", 12.1, 12.1, 11.0, "甲"),     # 二连板
+        ("sh600001", "2026-01-07", 13.31, 12.5, 12.1, "甲"),    # 摸到涨停价没封住：炸板
+        ("sz300001", "2026-01-05", 11.5, 11.0, 10.0, "乙"),     # 创业板涨 10%：不是涨停
+        ("sz300001", "2026-01-06", 13.2, 13.2, 11.0, "乙"),     # 创业板 20% 涨停
+        ("sh600002", "2026-01-06", 10.0, 9.0, 10.0, "丙"),      # 跌停
+        ("sh600003", "2026-01-06", 11.0, 11.0, 10.0, "*ST丁"),  # ST：不算
+        ("bj830001", "2026-01-06", 13.0, 13.0, 10.0, "戊"),     # 北交所：不算
+    ]))
+    a = d[d.code == "sh600001"]
+    assert list(a.zt) == [True, True, False] and list(a.streak) == [1, 2, 0] and list(a.touch) == [True, True, True] and list(a.yz) == [False, True, True]
+    assert list(d[d.code == "sz300001"].zt) == [False, True] and bool(d[d.code == "sh600002"].fall.iloc[0])
+    assert "bj830001" not in set(d.code) and not d[d.code == "sh600003"].ok.any()
+    m = mood.metrics(d)
+    day = m.loc["2026-01-06"]
+    assert (day.zt, day.fall, day.height, day.chain) == (2, 1, 2, 1) and day.promo == 1.0          # 昨天涨停的 1 只，今天又涨停
+    last = m.loc["2026-01-07"]
+    assert last.zt == 0 and last.touch == 1 and last.bomb == 1.0 and last.relay == pytest.approx(12.5 / 12.1 - 1)
+    assert m.state.isna().all()                                                                   # 历史太短，不硬给状态
+
+
+def test_state_words():
+    cases = [(80, 20), (80, 80), (20, 70), (10, 95), (20, 20), (50, 50), (float("nan"), 5)]
+    assert [mood.state(e, lo) for e, lo in cases] == ["hot", "split", "ebb", "ice", "quiet", "normal", None]
+    assert set(mood.STATES) == {"hot", "split", "ebb", "ice", "quiet", "normal"}
+
+
+def test_themes_pick_concentrated_and_merge():
+    rng = np.random.default_rng(1)
+    codes = [f"sh6{i:05d}" for i in range(1000)]
+    zt = np.zeros(1000, bool); zt[:12] = True; zt[500:504] = True                 # 前 12 只是同一个题材，另有 4 只零散的
+    last = pd.DataFrame({"code": codes, "name": codes, "r": np.where(zt, 0.1, rng.normal(0, .01, 1000)), "zt": zt, "fall": False,
+                         "streak": zt.astype(int), "sector": "机械"})
+    tags = []
+    for i in range(1000):
+        t = ["融资融券", "机器人概念"] if i < 400 else ["融资融券"]                 # 机器人概念 400 只：大而全
+        if i < 40:
+            t += ["减速器", "2026中报预增"]                                          # 真正扎堆的题材
+        if i < 30:
+            t.append("丝杠")                                                        # 和减速器几乎是同一批票
+        if 500 <= i < 520:
+            t.append("跨境电商")
+        tags.append(",".join(t))
+    boards = pd.DataFrame({"code": codes, "sw2": ["通用设备"] * 500 + ["贸易"] * 500, "concepts": tags})
+    recent = pd.DataFrame({"code": codes, "date": pd.Timestamp("2026-01-06"), "zt": zt})
+    th = mood.themes(last, recent, boards, pd.Series({pd.Timestamp("2026-01-06"): zt.mean()}))
+    names = [c["name"] for c in th["concepts"]]
+    assert names[0] == "丝杠" and th["concepts"][0]["also"] == ["减速器"] and th["concepts"][0]["zt"] == 12     # 同一批票并成一条，更集中的那个当名字
+    assert "机器人概念" not in names and "融资融券" not in names and "2026中报预增" not in names and "跨境电商" in names
+    assert (th["industries"][0]["name"], th["industries"][0]["zt"], th["industries"][0]["n"]) == ("通用设备", 12, 500)
+    assert not mood.is_theme("沪股通") and not mood.is_theme("同花顺漂亮100") and mood.is_theme("固态电池")
+    fallback = mood.themes(last, recent, None)                                     # 没有板块归属：退回日线里的行业
+    assert fallback["level"] == "申万一级" and fallback["concepts"] == [] and fallback["industries"][0]["name"] == "机械"
+
+
+def test_overnight_numbers_only_use_earlier_dates():
+    day = pd.Timestamp("2026-01-06")
+    days = pd.DataFrame({"amount": [1e9] * 30, "zt": 1, "n": 10}, index=pd.bdate_range(end=day, periods=30))
+    cross = pd.DataFrame({"date": pd.to_datetime(["2026-01-02", "2026-01-05", "2026-01-06"]), "VIX": [20.0, 22.0, 99.0], "MARGIN": [np.nan] * 3})
+    m = mood.Mood("t", days, pd.DataFrame(), pd.DataFrame(), None, cross, {})
+    a = mood.angles(m)
+    assert a["vix"]["value"] == 22.0 and a["vix"]["chg"] == pytest.approx(0.1)     # 当天那行（美国时间还没收盘）不能用
+    assert "margin" not in a and "basis" not in a and a["volume"]["vs20"] == pytest.approx(0)
+    assert [x["key"] for x in mood.angle_lines(a)] == ["volume", "vix"]

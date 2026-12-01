@@ -1,0 +1,304 @@
+"""今天的情绪：收盘后的复盘，四个角度——短线情绪、板块、钱和恐慌、风格。只描述，不当信号。
+
+口径（2026-12-01 离线验证后定，见《产品与架构说明》同日补充）：
+- 范围：不含北交所、ST、上市不满 45 天的新股。涨停幅度：创业板、科创板 20%，其余 10%。
+- 炸板 = 当天最高价到过涨停价、收盘没封住（用的是日线自带的最高价，不是盘中过程）。
+- 赚钱效应 = 三项在自己过去 250 个交易日里的位置取平均：昨天涨停的票今天平均涨跌、晋级率、涨停家数。
+- 亏钱效应 = 同样三项：跌停家数、大面率（昨天涨停今天跌超 5% 的比例）、炸板率。跌停数是 250 天里最多的那天直接算 100。
+- 状态只看当天这两个数：亢奋（赚多亏少）、分歧（都多）、退潮（赚少亏多）、冰点（退潮里最极端）、冷清（都少）、平常。
+- 板块：同花顺概念讲题材（去掉不是题材的标签，涨停的票大多重合的概念并成一条），申万二级讲行业。归属用最新一天的。
+- 钱和恐慌：成交额比前 20 天平均、融资余额 5 日变化、沪深 300 期货贴水、隔夜美国 VIX。后三样来自跨资产数据，没有就不显示。
+  美国的数和融资余额第二天早上才到，只取日期严格早于当天的值。
+全市场每个行情版本算一次（几秒），放在内存里。
+"""
+from __future__ import annotations
+
+import re
+import threading
+from dataclasses import dataclass
+
+import numpy as np
+import pandas as pd
+
+RANK = 250            # 位置：和过去多少个交易日比
+HISTORY = 750         # “这种状态之后第二天”用多少天的历史
+STRIP = 30
+NEW_DAYS = 45
+HI, LO = 60, 40
+STATES = {"hot": "亢奋", "split": "分歧", "ebb": "退潮", "ice": "冰点", "quiet": "冷清", "normal": "平常"}
+
+# 不是题材的概念标签：交易属性、指数成份、地域、所有制、业绩预告等
+NOISE = {"融资融券", "转融券标的", "深股通", "沪股通", "国企改革", "地方国企改革", "央企国企改革", "专精特新", "一带一路", "西部大开发",
+         "粤港澳大湾区", "海峡两岸", "京津冀一体化", "雄安新区", "乡村振兴", "新型城镇化", "共同富裕示范区", "基金重仓", "高股息精选",
+         "ST板块", "摘帽", "举牌", "证金持股", "军民融合", "PPP概念"}
+NOISE_RE = re.compile("同花顺|富时罗素|MSCI|标普|预增|预减|预亏|扭亏|次新|样本股|成份股|央视|自贸区|经济区")
+MIN_CONCEPT, MIN_SW2 = 8, 5
+UMBRELLA = 0.08
+
+
+def is_theme(tag: str) -> bool:
+    return bool(tag) and tag not in NOISE and not NOISE_RE.search(tag)
+
+
+def limit_ratio(code: pd.Series) -> np.ndarray:
+    return np.where(code.str.startswith(("sh68", "sz30")), 0.2, 0.1)
+
+
+@dataclass(frozen=True)
+class Mood:
+    version: str
+    days: pd.DataFrame          # 每个交易日一行：各项指标、赚钱 / 亏钱效应、状态
+    last: pd.DataFrame          # 最新一天每只票一行：code,name,r,zt,fall,streak,sector
+    recent: pd.DataFrame        # 最近 10 个交易日每只票：code,date,zt（算题材延续几天用）
+    boards: pd.DataFrame | None
+    cross: pd.DataFrame | None
+    indices: dict[str, pd.Series]
+
+
+def prepare(daily: pd.DataFrame) -> pd.DataFrame:
+    """daily 列：code,date,high,close,prev_close,amount,name,first_date,sector。返回加好标记、按 code,date 排序的表。"""
+    d = daily[~daily.code.str.startswith("bj")].sort_values(["code", "date"]).reset_index(drop=True)
+    ratio = limit_ratio(d.code)
+    up = np.round(d.prev_close * (1 + ratio) + 1e-9, 2); down = np.round(d.prev_close * (1 - ratio) + 1e-9, 2)
+    d["r"] = d.close / d.prev_close - 1
+    d["zt"] = d.close >= up - 0.001
+    d["touch"] = d.high >= up - 0.001
+    d["fall"] = d.close <= down + 0.001
+    d["ok"] = ~d.name.fillna("").str.upper().str.contains("ST|退") & ((d.date - d.first_date).dt.days > NEW_DAYS)
+    block = ((~d.zt) | (d.code != d.code.shift())).cumsum()
+    d["streak"] = d.zt.groupby(block).cumsum().astype("int16")
+    same = d.code == d.code.shift()
+    d["yz"] = d.zt.shift(fill_value=False) & same
+    return d
+
+
+def metrics(d: pd.DataFrame) -> pd.DataFrame:
+    x = d[d.ok]
+    g = x.groupby("date")
+    m = pd.DataFrame({"zt": g.zt.sum(), "fall": g.fall.sum(), "touch": g.touch.sum(), "height": g.streak.max(), "chain": (x.streak >= 2).groupby(x.date).sum(),
+                      "n": g.r.size(), "up": (x.r > 0).groupby(x.date).sum(), "median": g.r.median()})
+    y = x[x.yz]
+    gy = y.groupby("date")
+    m["relay"] = gy.r.mean()                                   # 昨天涨停的，今天平均涨跌
+    m["promo"] = gy.zt.mean()                                  # 晋级率
+    m["burn"] = (y.r <= -0.05).groupby(y.date).mean()          # 大面率
+    m["bomb"] = (m.touch - m.zt) / m.touch.clip(lower=1)       # 炸板率
+    m["amount"] = d.groupby("date").amount.sum()
+    m[["relay", "promo", "burn"]] = m[["relay", "promo", "burn"]].fillna(0)
+    rk = lambda s: s.rolling(RANK, min_periods=RANK // 2).rank(pct=True) * 100       # noqa: E731
+    m["earn"] = pd.concat([rk(m.relay), rk(m.promo), rk(m.zt)], axis=1).mean(axis=1)
+    lose = pd.concat([rk(m.fall), rk(m.burn), rk(m.bomb)], axis=1).mean(axis=1)
+    worst = (m.fall >= m.fall.rolling(RANK, min_periods=RANK // 2).max()) & (m.fall > m.zt)
+    m["lose"] = lose.where(~worst, 100.0)
+    m["state"] = [state(e, lo) for e, lo in zip(m.earn, m.lose)]
+    return m
+
+
+def state(earn: float, lose: float) -> str | None:
+    if not (np.isfinite(earn) and np.isfinite(lose)):
+        return None
+    if lose >= 85 and earn < 25:
+        return "ice"
+    if earn >= HI and lose < LO:
+        return "hot"
+    if earn >= HI and lose >= HI:
+        return "split"
+    if earn < LO and lose >= HI:
+        return "ebb"
+    if earn < LO and lose < LO:
+        return "quiet"
+    return "normal"
+
+
+_lock = threading.Lock()
+_cached: Mood | None = None
+
+
+def load(store) -> Mood:
+    global _cached
+    snap, cur = store._current()
+    with _lock:
+        if _cached is not None and _cached.version == snap.version_id:
+            return _cached
+        days = snap.calendar[-(HISTORY + RANK + 2):]
+        daily = cur.execute("""SELECT d.code, d.date, d.high, d.close, d.prev_close, d.amount, d.name, s.first_date, s.sector_l1 AS sector
+                               FROM daily d JOIN securities s ON s.code = d.code
+                               WHERE d.date >= ? AND d.prev_close > 0 AND d.volume > 0""", [days[0].date()]).df()
+        daily["date"] = pd.to_datetime(daily["date"]); daily["first_date"] = pd.to_datetime(daily["first_date"])
+        d = prepare(daily)
+        m = metrics(d)
+        last_day = m.index[-1]
+        last = d[(d.date == last_day) & d.ok][["code", "name", "r", "zt", "fall", "streak", "sector"]].reset_index(drop=True)
+        recent = d[d.ok & (d.date >= m.index[-10])][["code", "date", "zt"]]
+        read = lambda name: pd.read_parquet(snap.path / name) if (snap.path / name).exists() else None      # noqa: E731
+        idx = {}
+        for code in ("sh000300", "sh000852"):
+            x = cur.execute("SELECT date, close FROM indices WHERE code = ? ORDER BY date", [code]).df()
+            idx[code] = pd.Series(x.close.values, index=pd.to_datetime(x.date))
+        _cached = Mood(snap.version_id, m, last, recent, read("boards.parquet"), read("cross.parquet"), idx)
+        return _cached
+
+
+# ---------------------------------------------------------------- 板块
+
+def themes(last: pd.DataFrame, recent: pd.DataFrame, boards: pd.DataFrame | None, rates: pd.Series | None = None, top: int = 3) -> dict | None:
+    """今天涨停集中在哪。有板块归属时讲概念和申万二级；没有就退回日线里的申万一级。"""
+    if boards is None:
+        g = last.dropna(subset=["sector"]).groupby("sector").agg(n=("r", "size"), zt=("zt", "sum"), median=("r", "median"))
+        g = g[g.n >= MIN_SW2]
+        if g.empty:
+            return None
+        return {"level": "申万一级", "concepts": [], "industries": _rank(g, top + 1), "breadth": float((g["median"] > 0).mean()), "groups": int(len(g)),
+                "best": _rank(g.sort_values("median", ascending=False), 3, by_zt=False), "worst": _rank(g.sort_values("median"), 3, by_zt=False)}
+    x = last.merge(boards, on="code", how="left")
+    g = x.dropna(subset=["sw2"]).groupby("sw2").agg(n=("r", "size"), zt=("zt", "sum"), median=("r", "median"))
+    g = g[g.n >= MIN_SW2]
+    c = x.assign(concept=x.concepts.fillna("").str.split(",")).explode("concept")
+    c["concept"] = c.concept.str.strip()
+    c = c[c.concept.map(is_theme)]
+    cg = c.groupby("concept").agg(n=("r", "size"), zt=("zt", "sum"), median=("r", "median"))
+    rate = float(last.zt.mean()) if len(last) else 0.0          # 全市场今天涨停的比例：概念里超出这个比例多少，才算“集中”
+    cg["excess"] = (cg.zt - cg.n * rate) / np.sqrt((cg.n * rate * (1 - rate)).clip(lower=1e-9))
+    # 成员超过全市场 8% 的大而全概念（机器人、人工智能这类）不当主线；其余要比全市场明显集中（至少 3 只涨停），再按涨停只数排
+    cg = cg[(cg.n >= MIN_CONCEPT) & (cg.n <= UMBRELLA * len(last)) & (cg.zt >= 3) & (cg.excess >= 2)].sort_values(["zt", "excess"], ascending=False)
+    members = c[c.zt].groupby("concept").code.agg(set)
+    picked, covered = [], set()
+    for name, row in cg.iterrows():
+        mine = members.get(name, set())
+        host = next((p for p in picked if len(mine & p["_set"]) >= 0.6 * len(mine)), None)
+        if host:                                                # 涨停的票大多和前面某个概念是同一批：并进去
+            if len(host["also"]) < 3:
+                host["also"].append(name)
+            continue
+        if len(picked) >= top:
+            continue
+        picked.append({"name": name, "zt": int(row.zt), "n": int(row.n), "median": float(row["median"]), "also": [], "_set": mine,
+                       "days": _streak(name, recent, boards, rates)})
+        covered |= mine
+    total = int(last.zt.sum())
+    concepts = [{k: v for k, v in p.items() if k != "_set"} for p in picked]
+    return {"level": "申万二级", "concepts": concepts, "covered": (len(covered) / total) if total else None,
+            "industries": _rank(g, top + 1), "breadth": float((g["median"] > 0).mean()) if len(g) else None, "groups": int(len(g)),
+            "best": _rank(g.sort_values("median", ascending=False), 3, by_zt=False), "worst": _rank(g.sort_values("median"), 3, by_zt=False)}
+
+
+def _rank(g: pd.DataFrame, k: int, by_zt: bool = True) -> list[dict]:
+    if by_zt:
+        g = g[g.zt >= 1].sort_values(["zt", "median"], ascending=False)
+    return [{"name": name, "zt": int(r.zt), "n": int(r.n), "median": float(r["median"])} for name, r in g.head(k).iterrows()]
+
+
+def _streak(concept: str, recent: pd.DataFrame, boards: pd.DataFrame, rates: pd.Series | None) -> int:
+    """这个题材连续几天涨停扎堆（至少 3 只，且是按全市场比例该有的 2.5 倍以上）。用今天的归属往回看，最多 10 天。"""
+    has = set(boards[boards.concepts.fillna("").map(lambda s: concept in [t.strip() for t in s.split(",")])].code)
+    mine = recent[recent.code.isin(has)].groupby("date").zt.agg(["sum", "size"]).sort_index()
+    n = 0
+    for day, row in mine.iloc[::-1].iterrows():
+        expect = row["size"] * float(rates.get(day, 0.0)) if rates is not None else 0.0
+        if row["sum"] < 3 or row["sum"] < 2.5 * expect:
+            break
+        n += 1
+    return max(n, 1)
+
+
+# ---------------------------------------------------------------- 钱、恐慌、风格
+
+def _before(s: pd.Series, day: pd.Timestamp) -> pd.Series:
+    return s.dropna()[lambda x: x.index < day]
+
+
+def _pos(s: pd.Series, value: float) -> float | None:
+    tail = s.dropna().tail(RANK)
+    return float((tail <= value).mean()) if len(tail) >= RANK // 2 else None
+
+
+def angles(mood: Mood) -> dict:
+    m, day = mood.days, mood.days.index[-1]
+    out: dict = {}
+    base = m.amount.iloc[-21:-1].mean()
+    if base > 0:
+        v = float(m.amount.iloc[-1] / base - 1)
+        out["volume"] = {"amount": float(m.amount.iloc[-1]), "vs20": v, "pos": _pos(m.amount / m.amount.rolling(20).mean().shift(1) - 1, v)}
+    big, small = mood.indices.get("sh000300"), mood.indices.get("sh000852")
+    if big is not None and small is not None and day in big.index and day in small.index:
+        b, s = big[:day], small[:day]
+        if len(b) > 6 and len(s) > 6:
+            out["style"] = {"today": float((s.iloc[-1] / s.iloc[-2]) - (b.iloc[-1] / b.iloc[-2])), "week": float((s.iloc[-1] / s.iloc[-6]) - (b.iloc[-1] / b.iloc[-6]))}
+    x = mood.cross
+    if x is not None:
+        x = x.set_index(pd.to_datetime(x["date"])).drop(columns="date")
+        if "MARGIN" in x and len(_before(x.MARGIN, day)) > 6:
+            s = _before(x.MARGIN, day)
+            out["margin"] = {"balance": float(s.iloc[-1]), "chg5": float(s.iloc[-1] / s.iloc[-6] - 1)}
+        if "IF" in x and big is not None and day in x.index and pd.notna(x.IF.get(day)) and day in big.index:
+            basis = (x.IF / big.reindex(x.index) - 1).dropna()
+            out["basis"] = {"value": float(basis[day]), "pos": _pos(basis[:day], float(basis[day]))}
+        if "VIX" in x and len(_before(x.VIX, day)) >= 2:
+            s = _before(x.VIX, day)
+            out["vix"] = {"value": float(s.iloc[-1]), "chg": float(s.iloc[-1] / s.iloc[-2] - 1), "pos": _pos(s, float(s.iloc[-1]))}
+    return out
+
+
+# ---------------------------------------------------------------- 大白话（规则生成，不经过模型）
+
+SAY = {"hot": "赚钱的地方多，亏钱的人少", "split": "赚钱的地方很赚，亏钱的人也不少", "ebb": "赚钱难，亏钱的人多", "ice": "到处在亏，几乎没有赚钱的地方",
+       "quiet": "赚的亏的都不多，没什么人玩", "normal": "不冷不热", None: "数据还不够，暂时分不出状态"}
+
+
+def breadth_text(v: float | None) -> str:
+    return "" if v is None else "普涨" if v >= 0.8 else "多数行业在涨" if v >= 0.6 else "涨跌各半，各走各的" if v > 0.4 else "多数行业在跌" if v > 0.2 else "普跌"
+
+
+def angle_lines(a: dict) -> list[dict]:
+    lines = []
+    if v := a.get("volume"):
+        word = "明显放量" if v["vs20"] >= 0.2 else "放量" if v["vs20"] >= 0.08 else "明显缩量" if v["vs20"] <= -0.2 else "缩量" if v["vs20"] <= -0.08 else "量能和前些天差不多"
+        lines.append({"key": "volume", "label": "量能", "say": word, "detail": f"成交 {v['amount'] / 1e8:,.0f} 亿，比前 20 天平均{'多' if v['vs20'] >= 0 else '少'} {abs(v['vs20']) * 100:.0f}%"})
+    if v := a.get("margin"):
+        word = "杠杆资金在加仓" if v["chg5"] >= 0.01 else "杠杆资金在撤" if v["chg5"] <= -0.01 else "杠杆资金没怎么动"
+        lines.append({"key": "margin", "label": "融资", "say": word, "detail": f"融资余额 {v['balance']:,.0f} 亿，5 个交易日{'增' if v['chg5'] >= 0 else '减'} {abs(v['chg5']) * 100:.1f}%（截至上一个交易日）"})
+    if v := a.get("basis"):
+        p = v.get("pos")
+        word = "对冲的人比平时急" if p is not None and p <= 0.2 else "对冲的人比平时松" if p is not None and p >= 0.8 else "对冲情绪平常"
+        lines.append({"key": "basis", "label": "A 股自己的恐慌", "say": word,
+                      "detail": f"沪深 300 期货比现货{'低' if v['value'] < 0 else '高'} {abs(v['value']) * 100:.2f}%" + (f"，比过去一年 {p * 100:.0f}% 的日子高" if p is not None else "") + "（分红季天然偏低）"})
+    if v := a.get("vix"):
+        lines.append({"key": "vix", "label": "外面的恐慌（参考）", "say": "美股恐慌指数偏高" if v["value"] >= 25 else "美股恐慌指数偏低" if v["value"] < 15 else "美股恐慌指数平常",
+                      "detail": f"隔夜 VIX {v['value']:.1f}，{'升' if v['chg'] >= 0 else '降'} {abs(v['chg']) * 100:.0f}%。它和 A 股短线情绪的关系历来不强"})
+    if v := a.get("style"):
+        word = "今天小票更强" if v["today"] >= 0.003 else "今天大票更强" if v["today"] <= -0.003 else "今天大票小票差不多"
+        lines.append({"key": "style", "label": "风格", "say": word,
+                      "detail": f"中证 1000 比沪深 300 今天{'多' if v['today'] >= 0 else '少'}涨 {abs(v['today']) * 100:.2f} 个百分点，近 5 天{'多' if v['week'] >= 0 else '少'} {abs(v['week']) * 100:.1f} 个"})
+    return lines
+
+
+def today(store) -> dict:
+    mood = load(store)
+    m = mood.days
+    row, day = m.iloc[-1], m.index[-1]
+    st = row.state
+    hist = m.tail(HISTORY).assign(next_burn=m.burn.shift(-1), next_relay=m.relay.shift(-1)).dropna(subset=["next_burn"])
+    same = hist[hist.state == st] if st else hist.iloc[0:0]
+    after = {"n": int(len(same)), "burn": float(same.next_burn.mean()) if len(same) else None, "base_burn": float(hist.next_burn.mean()) if len(hist) else None,
+             "relay": float(same.next_relay.mean()) if len(same) else None, "base_relay": float(hist.next_relay.mean()) if len(hist) else None}
+    chain = mood.last[mood.last.streak >= 2].sort_values(["streak", "r"], ascending=False)
+    ladder = {"height": int(row.height), "first": int((mood.last.streak == 1).sum()), "levels": {int(k): int(v) for k, v in chain.streak.value_counts().sort_index(ascending=False).items()},
+              "stocks": [{"code": c, "name": n, "streak": int(s)} for c, n, s in zip(chain.code[:12], chain.name[:12], chain.streak[:12])]}
+    th = themes(mood.last, mood.recent, mood.boards, m.zt / m.n.clip(lower=1))
+    ang = angles(mood)
+    head = f"今天{STATES[st]}：{SAY[st]}" if st else SAY[None]
+    if th and th["concepts"]:
+        t = th["concepts"][0]
+        head += f"；涨停最集中的是{t['name']}（{t['zt']} 只" + (f"，已经连着 {t['days']} 天" if t["days"] >= 2 else "") + "）"
+    elif th and th["industries"]:
+        head += f"；涨停最多的行业是{th['industries'][0]['name']}（{th['industries'][0]['zt']} 只）"
+    if th and th.get("breadth") is not None:
+        head += f"；行业上{breadth_text(th['breadth'])}"
+    strip = [{"date": d.strftime("%Y-%m-%d"), "state": s, "earn": None if pd.isna(e) else round(float(e)), "lose": None if pd.isna(lo) else round(float(lo)), "zt": int(z), "dt": int(t)}
+             for d, s, e, lo, z, t in zip(m.index[-STRIP:], m.state[-STRIP:], m.earn[-STRIP:], m.lose[-STRIP:], m.zt[-STRIP:], m.fall[-STRIP:])]
+    num = lambda v: None if pd.isna(v) else float(v)      # noqa: E731
+    return {"date": day.strftime("%Y-%m-%d"), "state": st, "state_name": STATES.get(st), "summary": head + "。",
+            "earn": num(row.earn), "lose": num(row.lose),
+            "facts": {"zt": int(row.zt), "dt": int(row.fall), "bomb": num(row.bomb), "relay": num(row.relay), "promo": num(row.promo), "burn": num(row.burn),
+                      "up": int(row.up), "n": int(row.n), "median": num(row["median"])},
+            "ladder": ladder, "themes": th, "angles": angle_lines(ang), "after": after, "strip": strip}

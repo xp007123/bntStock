@@ -1,0 +1,65 @@
+/* 今天的情绪：一句话 + 四个角度。赚钱用红、亏钱用绿（和涨跌同一套）；橙色不参与 */
+.mood { display: flex; flex-direction: column; gap: 18px; }
+.mood .card-title { margin-bottom: 0; }
+.mood-state { margin-left: 10px; font-style: normal; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: var(--r-pill); background: var(--bg-deep); color: var(--ink-2); }
+.mood-state.hot { background: var(--up-soft); color: var(--up); }
+.mood-state.ebb, .mood-state.ice { background: var(--down-soft); color: var(--down); }
+.mood-say { font-size: 17px; line-height: 1.7; font-weight: 500; color: var(--ink); }
+.mood-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
+.mood-block { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--r); background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.mood-block h3 { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
+.mood-block h3 .muted { font-size: 12px; font-weight: 400; }
+.mood-foot { font-size: 12px; line-height: 1.6; color: var(--muted); }
+
+.mood-gauge { display: grid; grid-template-columns: 72px minmax(0, 1fr) 34px; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.mood-track { height: 10px; border-radius: var(--r-pill); background: var(--bg-deep); overflow: hidden; }
+.mood-track i { display: block; height: 100%; border-radius: var(--r-pill); transition: width var(--t) var(--ease); }
+.mood-gauge.earn .mood-track i { background: var(--up); }
+.mood-gauge.lose .mood-track i { background: var(--down); }
+.mood-gauge b { font-size: 16px; font-weight: 600; color: var(--ink); text-align: right; }
+.mood-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
+.mood-facts b { font-weight: 600; color: var(--ink); }
+.mood b.up, .mood em.up { color: var(--up); }
+.mood b.down, .mood em.down { color: var(--down); }
+.mood em { font-style: normal; font-weight: 600; }
+
+.mood-ladder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mood-ladder li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 1.6; }
+.mood-ladder b { font-weight: 600; color: var(--ink); }
+.mood-ladder span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
+.mood-ladder a { color: var(--ink-2); text-decoration: none; transition: color var(--t-fast) var(--ease); }
+.mood-ladder a:hover { color: var(--accent-ink); }
+.mood-ladder i { font-style: normal; color: var(--muted); }
+
+.mood-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.mood-themes > div { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); min-width: 0; }
+.mood-themes b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.mood-themes span { font-size: 12px; color: var(--muted); }
+.mood-themes small { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.mood-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 13px; color: var(--ink-2); }
+.mood-line .sep { width: 1px; height: 12px; background: var(--line-strong); align-self: center; }
+
+.mood-angles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.mood-angles li { display: grid; grid-template-columns: 128px 168px minmax(0, 1fr); align-items: baseline; gap: 12px; font-size: 13px; }
+.mood-angles span { color: var(--muted); }
+.mood-angles b { font-weight: 600; color: var(--ink); }
+.mood-angles small { font-size: 12px; line-height: 1.6; color: var(--muted); }
+
+.mood-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; height: 26px; }
+.mood-strip i, .mood-legend i { border-radius: 4px; background: var(--bg-deep); }
+.mood i.hot { background: var(--up); }
+.mood i.split { background: var(--series-3); }
+.mood i.ebb { background: var(--down-soft); box-shadow: inset 0 0 0 1px var(--down); }
+.mood i.ice { background: var(--down); }
+.mood i.quiet { background: var(--line-strong); }
+.mood i.normal { background: var(--bg-deep); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.mood-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.mood-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.mood-legend i { width: 10px; height: 10px; flex: none; }
+.mood-after { font-size: 13px; line-height: 1.7; color: var(--muted); }
+.mood-after b { font-weight: 600; color: var(--ink); }
+
+@media (max-width: 760px) {
+  .mood-grid, .mood-themes { grid-template-columns: 1fr; }
+  .mood-angles li { grid-template-columns: 1fr; gap: 2px; }
+}

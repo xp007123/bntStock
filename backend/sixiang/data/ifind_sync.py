@@ -221,6 +221,9 @@ def sync(market_dir: Path, client: IFindClient, end: dt.date | None = None, dry_
             shutil.copy2(fin, staged / "financials.parquet")
 
     data_end = max(s["last_date"] for s in out_secs)
+    # 板块归属、跨资产日线：取不到就沿用上一版，不影响行情发布
+    from . import extras
+    extras_status = extras.write(client, staged, base.path, [s["code"] for s in out_secs if s["last_date"] == data_end], data_end.isoformat(), log)
     manifest = {
         "id": version_id,
         "created_at": dt.datetime.now(CN_TZ).isoformat(timespec="seconds"),
@@ -233,6 +236,7 @@ def sync(market_dir: Path, client: IFindClient, end: dt.date | None = None, dry_
         "adjustment": base.manifest["adjustment"],
         "index_names": base.manifest.get("index_names", {}),
         "financials": base.manifest.get("financials"),
+        "extras": extras_status,
         "overlap_check": {"date": base.data_end, "checked": checked, "mismatched": len(mismatched), "examples": mismatched[:20]},
         "added_securities": listed,  # 早于本次窗口的历史行未逐日核验简称（name_verified=False）
         "rejected": rejected,

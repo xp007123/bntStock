@@ -249,7 +249,10 @@ def test_market_breadth_and_env(client, monkeypatch):
     r = tools.run(tools.ToolContext(client.app.state.market), "market_breadth", {})
     assert r.ok and r.card["up"] + r.card["down"] <= r.card["n"] and r.card["n"] >= 1 and "全市场" in r.text
     env = client.get("/api/ask/market-env").json()["items"]
-    assert [i["tool"] for i in env] == ["market_breadth"]
+    assert [i["tool"] for i in env] == ["market_mood", "market_breadth"]      # 情绪复盘也只用自己的日线
+    mood = client.get("/api/market/mood").json()
+    assert mood["facts"]["n"] >= 1 and len(mood["strip"]) == 30 and mood["themes"] is None and mood["summary"]      # 测试数据只有 3 只票，凑不出行业
+    assert [a["key"] for a in mood["angles"]] == ["volume"]                   # 没有跨资产数据时，融资、贴水、VIX 不显示；测试数据里也没有大小盘指数
 
     from sixiang.data import mcp
 

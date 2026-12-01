@@ -147,7 +147,7 @@ def ask_checkup(request: Request, code: str):
     return {"code": sf.code, "name": sf.name, "horizons": horizons, "items": items}
 
 
-MARKET_ENV = ["market_today", "market_breadth", "us_overnight", "hot_concepts", "hot_stocks"]
+MARKET_ENV = ["market_mood", "market_today", "market_breadth", "us_overnight", "hot_concepts", "hot_stocks"]
 
 
 @router.get("/market-env")
