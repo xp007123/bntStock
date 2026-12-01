@@ -48,11 +48,18 @@ def fetch_boards(client: IFindClient, codes: list[str], date: str) -> pd.DataFra
 
 def fetch_cross(client: IFindClient, start: str, end: str) -> pd.DataFrame:
     cols: dict[str, pd.Series] = {}
-    data = client.call("cmd_history_quotation", {"codes": ",".join(QUOTES.values()), "indicators": "close", "startdate": start, "enddate": end})
-    names = {v: k for k, v in QUOTES.items()}
-    for t in data.get("tables") or []:
-        if t.get("time") and t.get("thscode") in names:
-            cols[names[t["thscode"]]] = pd.Series(pd.to_numeric(t["table"]["close"], errors="coerce"), index=pd.to_datetime(t["time"]))
+    # 一个品种一次请求。合在一起取时，返回的日期只跟第一个品种走：美股休市或还没收盘的那天，
+    # 其他品种（A 股期货、港股）的数会被一起丢掉（2026-12-01 线上发现）。
+    for key, code in QUOTES.items():
+        try:
+            data = client.call("cmd_history_quotation", {"codes": code, "indicators": "close", "startdate": start, "enddate": end})
+        except Exception:      # noqa: BLE001 —— 单个品种取不到不影响别的
+            continue
+        for t in data.get("tables") or []:
+            if t.get("time"):
+                s = pd.Series(pd.to_numeric((t.get("table") or {}).get("close"), errors="coerce"), index=pd.to_datetime(t["time"])).dropna()
+                if len(s):
+                    cols[key] = s
     data = client.call("edb_service", {"indicators": ",".join(EDB.values()), "startdate": start, "enddate": end})
     names = {v: k for k, v in EDB.items()}
     for t in data.get("tables") or []:

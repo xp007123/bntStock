@@ -119,3 +119,30 @@ def test_sql_flags_match_python_rule(tmp_path):
     assert a[["zt", "fall", "touch", "height", "chain", "n", "up"]].equals(b[["zt", "fall", "touch", "height", "chain", "n", "up"]])
     got = mood.load(store).days
     assert list(got.index) == list(b.index) and (got[["zt", "fall", "height"]].to_numpy() == b[["zt", "fall", "height"]].to_numpy()).all()
+
+
+def test_cross_fetch_keeps_each_calendar():
+    """跨资产日线一个品种一次请求：美股休市或没收盘的那天，A 股期货的数不能跟着丢。"""
+    from sixiang.data import extras
+
+    class Fake:
+        def __init__(self):
+            self.asked = []
+
+        def call(self, endpoint, body):
+            if endpoint == "edb_service":
+                return {"tables": [{"id": ["S004273887"], "time": ["2026-11-30", "2026-11-27"], "value": ["21640.9", "21071.1"]}]}
+            self.asked.append(body["codes"])
+            if body["codes"] == "SPX.GI":
+                return {"tables": [{"thscode": "SPX.GI", "time": ["2026-11-27", "2026-11-30"], "table": {"close": [7297.49, 7344.73]}}]}
+            if body["codes"] == "IFZL.CFE":
+                return {"tables": [{"thscode": "IFZL.CFE", "time": ["2026-11-26", "2026-11-27", "2026-11-30", "2026-12-01"], "table": {"close": [4070.0, 4075.0, 4082.6, 4062.8]}}]}
+            if body["codes"] == "VIX.GI":
+                raise RuntimeError("这一个取不到")
+            return {"tables": []}
+
+    fake = Fake()
+    out = extras.fetch_cross(fake, "2026-11-26", "2026-12-01").set_index("date")
+    assert all("," not in c for c in fake.asked) and len(fake.asked) == len(extras.QUOTES)
+    assert out.IF["2026-11-26"] == 4070.0 and out.IF["2026-12-01"] == 4062.8          # 美股没有的两天，期货照样在
+    assert np.isnan(out.SPX["2026-12-01"]) and "VIX" not in out and out.MARGIN["2026-11-30"] == 21640.9
