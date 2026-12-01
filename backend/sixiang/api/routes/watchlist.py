@@ -103,6 +103,18 @@ def signals(request: Request, user: User = Depends(current_user)):
             "methods_total": len(listed), "methods_ready": ready, "data_end": data_end}
 
 
+@router.get("/exposure")
+def exposure(request: Request, user: User = Depends(current_user)):
+    """你的自选押了什么：行业分布、对大盘的敏感程度、同涨同跌的程度。按最近一年每天的涨跌算，只描述不预测。"""
+    from ...analysis import exposure as engine
+
+    codes = request.app.state.watchlist.codes(user.id)
+    try:
+        return engine.group(request.app.state.market, codes)
+    except NoDataVersion as exc:
+        raise HTTPException(503, str(exc)) from exc
+
+
 @router.post("/{code}")
 def add(request: Request, code: str, user: User = Depends(current_user)):
     code = code.lower()

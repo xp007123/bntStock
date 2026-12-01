@@ -1,0 +1,19 @@
+/* 自选押了什么：一句话 + 三个事实 + 每只票一根四段条 */
+.watch-page .watch-exp { margin-bottom: 20px; }
+.watch-exp-say { font-size: 16px; line-height: 1.7; font-weight: 500; color: var(--ink); margin-bottom: 16px; }
+.watch-exp-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.watch-exp-facts > div { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border-radius: var(--r); background: var(--bg); border: 1px solid var(--line); min-width: 0; }
+.watch-exp-facts small { font-size: 12px; color: var(--muted); }
+.watch-exp-facts b { font-size: 18px; font-weight: 600; line-height: 1.3; color: var(--ink); }
+.watch-exp-facts span { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.watch-exp-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.watch-exp-list li { display: grid; grid-template-columns: 96px 84px minmax(0, 1fr); align-items: center; gap: 12px; font-size: 13px; }
+.watch-exp-list a { color: var(--ink); font-weight: 600; text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; transition: color var(--t-fast) var(--ease); }
+.watch-exp-list a:hover { color: var(--accent-ink); }
+.watch-exp-list small { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.watch-exp-legend { margin-top: 12px; flex-direction: row; }
+@media (max-width: 720px) {
+  .watch-exp-facts { grid-template-columns: 1fr; }
+  .watch-exp-list li { grid-template-columns: 84px minmax(0, 1fr); }
+  .watch-exp-list small { display: none; }
+}

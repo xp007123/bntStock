@@ -377,6 +377,20 @@ export const useMethods = () =>
     refetchInterval: q => (q.state.data?.methods.some(m => m.status === 'queued' || m.status === 'running') ? 3000 : false),
   })
 
+// ---------------------------------------------------------------- 自选押了什么
+
+/** 四块加起来是 1：跟着大盘、跟着小盘股情绪、跟着行业、它自己的事。按最近一年每天的涨跌算。 */
+export type ExposureShares = { market: number; small: number; industry: number; own: number }
+export type WatchExposure = {
+  ready: boolean; watch_count: number; n: number; min: number
+  items?: { code: string; name: string; sector: string | null; shares: ExposureShares; beta: number; small: number }[]
+  sectors?: { name: string; n: number; stocks: string[] }[]
+  corr?: number | null; base_corr?: number | null; calm?: number | null
+  beta?: number; small?: number; style?: string; level?: 'same' | 'close' | 'spread' | null; summary?: string
+}
+export const useWatchExposure = () =>
+  useQuery({ queryKey: ['watch-exposure'], queryFn: () => get<WatchExposure>('/watchlist/exposure'), staleTime: 60_000, retry: false })
+
 // ---------------------------------------------------------------- 自选 × 方法库
 
 export type SignalHit = {
@@ -417,7 +431,7 @@ export type PersonaList = { available: boolean; host: Persona; items: Persona[];
 export const usePersonas = () => useQuery({ queryKey: ['personas'], queryFn: () => get<PersonaList>('/personas'), staleTime: 60_000 })
 
 /** 数据卡：角色查了数据时挂在消息下面，内容由后端按引擎结果给，不是模型写的 */
-export type RoomCard = { type: 'outlook' | 'recent' | 'financials' | 'option' | 'compare' | 'methods' | 'picks' | 'minutes' | 'limitup' | 'sector' | 'live' | 'concepts' | 'flow' | 'boards' | 'valuation' | 'news' | 'lockup' | 'dragon' | 'hot' | 'forecast' | 'market' | 'overseas' | 'breadth' } & Record<string, any>
+export type RoomCard = { type: 'outlook' | 'recent' | 'financials' | 'option' | 'compare' | 'methods' | 'picks' | 'minutes' | 'limitup' | 'sector' | 'live' | 'concepts' | 'flow' | 'boards' | 'valuation' | 'news' | 'lockup' | 'dragon' | 'hot' | 'forecast' | 'market' | 'overseas' | 'breadth' | 'exposure' } & Record<string, any>
 /** 纪要卡：每个人的 quote 是他在群里的原话，data 是当时查到的原文；since 是纪要之后到现在的涨跌（还没有新行情时为空）。 */
 export type Minutes = {
   type: 'minutes'; code: string; name: string; asof?: string; close?: number

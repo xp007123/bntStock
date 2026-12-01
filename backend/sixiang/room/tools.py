@@ -339,6 +339,24 @@ def sector_today(ctx: ToolContext, code: str) -> ToolResult:
                                    "up": int((df.pct > 0).sum()), "limit": int(lim), "median": float(df.pct.median()), "pct": mine, "rank": rank, "top": top})
 
 
+@tool("stock_exposure", "查这只股票“吃哪碗饭”：最近一年它每天的涨跌，有多少是跟着大盘、跟着小盘股情绪、跟着所在行业，多少是它自己的事；大盘涨 1% 它平均涨多少。"
+      "聊这只票到底在赌什么、和大盘什么关系、是不是行业的影子、能不能分散风险的时候用。只描述过去一年，不预测。",
+      {"code": _CODE}, ["code"])
+def stock_exposure(ctx: ToolContext, code: str) -> ToolResult:
+    from ..analysis import exposure
+
+    c = resolve(ctx, code)
+    d = exposure.stock(ctx.store, c)
+    if not d:
+        return ToolResult(False, "这只股票上市不久或停牌太多，最近一年的交易日不够，算不了它跟着什么走。")
+    sh = d["shares"]
+    text = (f"{d['name']} 最近一年（{d['days']} 个交易日）每天的涨跌里：跟着大盘的占 {P(sh['market'])}，跟着小盘股情绪的占 {P(sh['small'])}，"
+            + (f"跟着{d['sector']}行业的占 {P(sh['industry'])}，" if d["sector"] else "")
+            + f"它自己的事占 {P(sh['own'])}。{d['summary']}它偏{d['style']}。这只是过去一年的样子，不代表以后。")
+    return ToolResult(True, text, {"type": "exposure", "code": c, "name": d["name"], "sector": d["sector"], "days": d["days"], "shares": sh,
+                                   "beta": d["beta"], "small": d["small"], "lead": d["lead"], "style": d["style"], "summary": d["summary"]})
+
+
 # ---------------------------------------------------------------- 来自 MCP 数据服务的（日线里没有的）
 # 实时行情、概念、资金流、历史估值。没配 SIXIANG_MCP_MARKET_URL 时这几个工具回“取不到”，角色照常说话。
 

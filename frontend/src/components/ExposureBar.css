@@ -1,0 +1,12 @@
+/* 吃哪碗饭：四段横条。颜色只区分四段，不表示涨跌（不用红、绿、橙） */
+.exp { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.exp-bar { display: flex; height: 12px; gap: 2px; border-radius: var(--r-pill); overflow: hidden; }
+.exp-bar i { min-width: 3px; }
+.exp i.market { background: var(--series-1); }
+.exp i.small { background: var(--series-3); }
+.exp i.industry { background: var(--series-2); }
+.exp i.own { background: var(--line-strong); }
+.exp-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
+.exp-legend span { display: inline-flex; align-items: center; gap: 5px; }
+.exp-legend i { width: 8px; height: 8px; border-radius: 2px; flex: none; }
+.exp-legend b { font-weight: 600; color: var(--ink); }

@@ -1,5 +1,6 @@
 import SubNav, { MARKET_TABS } from '../../components/SubNav'
 import WatchlistCard from '../home/WatchlistCard'
+import ExposureCard from './ExposureCard'
 import SignalsCard from './SignalsCard'
 import '../home/HomePage.css'
 
@@ -12,6 +13,7 @@ export default function WatchPage() {
         <h1>我的自选</h1>
         <p className="muted">你关注的股票都在这里。每只给一个数：和现在走势相似的时候，之后 1 个月在涨的比例。点名字看小四的完整回答，点“K 线”看走势。</p>
       </header>
+      <ExposureCard />
       <SignalsCard />
       <WatchlistCard page />
     </div>

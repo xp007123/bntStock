@@ -157,6 +157,20 @@ def test_watchlist(app, client: TestClient):
     assert other.get("/api/watchlist").json()["items"] == []
 
 
+def test_watchlist_exposure_and_checkup_card(client: TestClient):
+    """自选押了什么：不足 3 只不出结论；够了给一句话。体检里多一张“吃哪碗饭”卡。都不带行情日期。"""
+    client.post("/api/watchlist/sh600519")
+    client.post("/api/watchlist/sz000001")
+    assert client.get("/api/watchlist/exposure").json() == {"ready": False, "watch_count": 2, "n": 2, "min": 3}
+    client.post("/api/watchlist/sh600000")
+    got = client.get("/api/watchlist/exposure").json()
+    assert got["ready"] and got["n"] == 3 and got["summary"] and got["level"] in ("same", "close", "spread")
+    assert all(sum(i["shares"].values()) == pytest.approx(1) for i in got["items"])
+    assert not {"date", "data_end", "data_version", "asof"} & set(got)
+    card = next(i["card"] for i in client.get("/api/ask/checkup", params={"code": "sh600519"}).json()["items"] if i["tool"] == "stock_exposure")
+    assert card["type"] == "exposure" and card["days"] == 250 and card["summary"] and "date" not in card
+
+
 def test_similar_points_and_fee_curve(app):
     sf = load(app.state.market.snapshot(), "sh600519")
     a = analyze(sf, 20, fee=0.05)

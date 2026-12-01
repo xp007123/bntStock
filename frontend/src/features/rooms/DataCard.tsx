@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import type { RoomCard } from '../../api/client'
 import { fmtBig, fmtPct, fmtPrice, trendClass } from '../../lib/format'
+import ExposureBar from '../../components/ExposureBar'
 import { horizonText } from '../ask/horizons'
 
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
@@ -136,6 +137,16 @@ export default function DataCard({ card }: { card: RoomCard }) {
           <span>涨停 <b className="num">{c.limit}</b> 只</span>
         </div>
         <span className="data-foot">涨得最多的：{top.map(t => `${t.name} ${fmtPct(t.pct, 1)}`).join('、')}</span>
+      </div>
+    )
+  }
+  if (c.type === 'exposure') {
+    return (
+      <div className="data-card">
+        <span className="data-title">{c.name} · 它吃哪碗饭</span>
+        <span className="data-say">{c.summary}</span>
+        <ExposureBar shares={c.shares} sector={c.sector} />
+        <span className="data-foot">偏{c.style} · 按最近一年每天的涨跌算，说的是过去，不是预测</span>
       </div>
     )
   }
