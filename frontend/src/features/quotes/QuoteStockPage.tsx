@@ -89,7 +89,7 @@ function StockView({ s }: { s: QuoteStock }) {
                 <td className="num">{p0(v.iv)}</td><td className="num">{p0(v.rv)}</td><td className="num">{v.ratio == null ? '—' : v.ratio.toFixed(2)}</td></tr>
             ))}</tbody>
           </table>
-          <p className="small muted">倍数 = 报价折合的波动率 ÷ 这只票近期实际波动。小于 1 说明券商报得比它平时的波动还便宜。</p>
+          <p className="small muted">倍数 = 报价折合的波动率 ÷ 这只票近期实际波动。券商报价一般都比实际波动高两成左右，贵不贵要和这家平时的水平比。</p>
         </section>
         <section className="card">
           <h2 className="card-title">平值报价的历史<span className="muted">实线 1 个月，虚线 3 个月</span></h2>
@@ -107,7 +107,7 @@ function StockView({ s }: { s: QuoteStock }) {
             const strikes = [...new Set(rows.map(q => q.strike))].sort((a, z) => a - z)
             return (
               <div key={b} className="table-wrap">
-                <h3>{b}</h3>
+                <h3>{b}{rows[0]?.quota != null && <span className="qt-quota">{rows[0].quota > 0 ? `额度 ${rows[0].quota.toLocaleString()} 万` : '没有额度'}</span>}</h3>
                 <table className="qt-table compact qt-matrix">
                   <thead><tr><th>行权价</th>{tenors.map(t => <th key={t} className="num">{t} 个月</th>)}</tr></thead>
                   <tbody>{strikes.map(k => (

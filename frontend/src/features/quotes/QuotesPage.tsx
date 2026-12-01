@@ -112,7 +112,7 @@ function AdminTools({ d }: { d: QuoteDay }) {
             <li key={b.broker}>
               <b>{b.broker}</b><span className="tag plain">{b.source === 'feishu' ? '飞书自动' : 'Excel'}</span>
               <span>{b.codes.toLocaleString()} 只 · {b.count.toLocaleString()} 条</span>
-              <span className="muted">{b.prev_date ? `上一份 ${b.prev_date.slice(5)}` : '第一份，没有可比的'}</span>
+              <span className="muted">{b.prev_date ? `上一份 ${b.prev_date.slice(5)}` : '第一份，没有可比的'} · {b.quota ? '有额度表' : '没传额度表'}</span>
               <button className="icon-btn" title="删掉这份" onClick={() => remove(d.date!, b.broker)}><Trash2 size={14} /></button>
             </li>
           ))}
@@ -253,6 +253,7 @@ function Stats({ d }: { d: QuoteDay }) {
         <ul className="small">
           <li><b>先扣掉整体调价</b>：同一家券商，今天的平值期权费（1 个月、3 个月）和它上一份比。先算这家当天整体涨跌了多少（所有票变动的中间值），扣掉以后，看这只票<b>多涨</b>了多少。个股和 ETF 分开算。</li>
           <li><b>观察</b>：有一家多涨了 {pp(p.sig_obs[0])} 个百分点以上，且相对多涨 {pct(p.sig_obs[1])} 以上；或者有一家把这只票的额度调小了。</li>
+          <li><b>额度怎么算</b>：用券商每天给的额度表。同一家券商、同一只票，额度比它上一份小就算“调小”；这只票不在额度表里，算没有额度。这家要连着两份都有额度表才比。</li>
           <li><b>关注</b>：两家以上同时多涨 {pp(p.sig_watch[0])} 个百分点以上、相对 {pct(p.sig_watch[1])} 以上；或者两家多涨 {pp(p.sig_high[0])} 个百分点以上（相对 {pct(p.sig_high[1])} 以上）且有一家额度调小；或者两家额度都调小。</li>
           <li><b>高置信</b>：三家以上同时多涨 {pp(p.sig_high[0])} 个百分点以上、相对 {pct(p.sig_high[1])} 以上；或者已经到“关注”，并且最近 {p.sig_days} 个报价日里至少两天出现（连着出现，或者这次涨得比之前更多）。</li>
           <li><b>不逐只定级的情况</b>：一家券商当天有 {pct(p.sig_sys)} 以上的票都够得上最低一档，算这家整体收紧；一家的报价和上一份完全一样，算没更新。这两种当天都不参与。</li>

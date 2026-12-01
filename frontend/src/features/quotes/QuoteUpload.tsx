@@ -8,11 +8,12 @@ import './quotes.css'
 export function guessBroker(filename: string, known: string[]): string {
   const hit = known.find(k => filename.includes(k))
   if (hit) return hit
+  if (/额度|标的列表/.test(filename)) return ''          // 额度表的文件名里一般没有券商名，让人自己选
   const head = filename.replace(/\.xlsx?$/i, '').split(/\d{4}[-_.年]?\d{2}/)[0]
   return head.replace(/(个股及ETF)?(香草看涨)?(场外)?(期权)?(报价表|报价)?(_副本)?[\s_-]*$/g, '').trim()
 }
 
-/** 上传一份券商报价表。选文件时自动从文件名认券商和日期（认不出再手填）。 */
+/** 上传一份券商报价表或额度表。选文件时自动从文件名认券商和日期（认不出再手填）。 */
 export function QuoteUpload({ known }: { known: string[] }) {
   const qc = useQueryClient()
   const file = useRef<HTMLInputElement>(null)
@@ -33,7 +34,10 @@ export function QuoteUpload({ known }: { known: string[] }) {
     setBusy(true); setMsg(null)
     try {
       const r = await uploadQuoteFile(f, broker.trim(), day || undefined)
-      setMsg({ ok: true, text: `${r.broker} ${r.date}：读到 ${r.count.toLocaleString()} 条报价、${r.codes.toLocaleString()} 只票（读了分页：${r.sheets.join('、')}）` })
+      const quota = r.quota ? `${r.quota.toLocaleString()} 只票的额度（分页：${(r.quota_sheets ?? []).join('、')}）` : ''
+      setMsg({ ok: true, text: r.quota_only
+        ? `${r.broker} ${r.date}：读到 ${quota}。${r.has_quotes ? '' : '这家这天还没有报价，等报价传上来就能用。'}`
+        : `${r.broker} ${r.date}：读到 ${r.count.toLocaleString()} 条报价、${r.codes.toLocaleString()} 只票（读了分页：${r.sheets.join('、')}）${quota ? `；另外读到 ${quota}` : ''}` })
       if (file.current) file.current.value = ''
       setBroker(''); setDay('')
       qc.invalidateQueries({ queryKey: ['quotes'] })
@@ -50,6 +54,7 @@ export function QuoteUpload({ known }: { known: string[] }) {
       <input type="date" value={day} onChange={e => setDay(e.target.value)} aria-label="报价日" title="不填就从文件名里认" />
       <button className="btn primary" disabled={busy} onClick={upload}><Upload size={14} />{busy ? '读取中…' : '上传'}</button>
       <p className="muted small">选好文件会自动认出券商；日期不填就从文件名里认。同一家券商同一天再传一次会整份替换。</p>
+      <p className="muted small">额度表（比如中金的“7095标的列表”）也从这里传：选同一家券商，报价和额度谁先传都行。不在额度表里的票算没有额度。</p>
       {msg && <p className={msg.ok ? 'small' : 'small error'}>{msg.text}</p>}
     </div>
   )

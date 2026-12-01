@@ -175,7 +175,7 @@ def test_api_rename_events_and_compare(app, monkeypatch):  # noqa: F811
 
 # ---------------------------------------------------------------- 期权费异动三档
 def _book(date, broker, fees: dict[str, float], tenor=1, cap=None):
-    return [{"date": date, "broker": broker, "code": c, "name": c, "kind": "stock", "strike": 100, "tenor": tenor, "fee": f, "cap": cap} for c, f in fees.items()]
+    return [{"date": date, "broker": broker, "code": c, "name": c, "kind": "stock", "strike": 100, "tenor": tenor, "fee": f, "cap": None, "quota": cap} for c, f in fees.items()]
 
 
 def _signal_day():
@@ -213,13 +213,13 @@ def test_signal_systemic_broker_and_quota():
     base = {f"sz{i:06d}": 0.04 + i * 0.0005 for i in range(1, 41)}
     jump = base | {k: v + 0.02 for k, v in list(base.items())[:5]}                # 40 只里 5 只大涨：整体收紧，不逐只定级
     today = A.mark_floor(pd.DataFrame(_book("d2", "甲", jump, cap=500) + _book("d2", "乙", base, cap=500)))
-    today.loc[(today.broker == "乙") & (today.code == "sz000009"), "cap"] = 0     # 乙把一只票的额度降到 0
+    today.loc[(today.broker == "乙") & (today.code == "sz000009"), "quota"] = 0     # 乙把一只票的额度降到 0
     prev = {x: A.mark_floor(pd.DataFrame(_book("d1", x, base, cap=500))) for x in "甲乙"}
     day = A.day_hits(today, prev)
     assert {x["broker"]: x["systemic"] for x in day["brokers"]} == {"甲": True, "乙": False}
     assert day["hits"] == [] and [(q["code"], q["cap"], q["cap_p"]) for q in day["quota"]] == [("sz000009", 0.0, 500.0)]
     s = A.grade(day, [])
-    assert [(x["code"], x["level"]) for x in s] == [("sz000009", "obs")] and "额度从 500 万变成 0 万" in s[0]["text"]
+    assert [(x["code"], x["level"]) for x in s] == [("sz000009", "obs")] and "额度从 500 万变成 0 万（没有额度了）" in s[0]["text"]
 
 
 def test_cheap_rich_relative_to_brokers_own_level():
@@ -231,3 +231,58 @@ def test_cheap_rich_relative_to_brokers_own_level():
     assert set(got) == {"sz000001", "sz000002"}                                  # 1.5 倍在甲是正常水平，不算贵
     assert got["sz000001"]["type"] == "cheap" and got["sz000001"]["value"] == pytest.approx(1.0 / 1.5, abs=0.01)
     assert got["sz000002"]["type"] == "rich" and got["sz000002"]["base"] == pytest.approx(1.5, abs=0.01)
+
+
+# ---------------------------------------------------------------- 额度表
+def _quota_book(sheets: dict[str, list[list]]) -> bytes:
+    import io
+
+    import openpyxl
+    wb = openpyxl.Workbook()
+    wb.remove(wb.active)
+    for title, rows in sheets.items():
+        ws = wb.create_sheet(title)
+        for r in rows:
+            ws.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_parse_quota_sheets_alone_and_inside_quote_book():
+    from sixiang.quotes.parse import parse_workbook
+    alone = parse_workbook(_quota_book({"A股": [["标的代码", "标的名称", "所在交易所", "参考额度（万）"], ["000002.SZ", "万科A", "深交所", 500]],
+                                         "ETF": [["标的代码", "标的名称", "参考额度（万）"], ["159338.SZ", "中证A500ETF国泰", "5,000"], ["510050.SH", "x", None]]}))
+    assert alone["rows"] == [] and alone["caps"] == {"sz000002": 500.0, "sz159338": 5000.0} and alone["quota_sheets"] == ["A股", "ETF"]
+    both = parse_workbook(_quota_book({
+        "香草看涨报价": [["普通看涨"], ["证券代码", "证券简称", "1M（100call）", "3M（100call）"], ["000001.SZ", "甲股份", 0.03, 0.06]],
+        "7095": [["证券代码", "证券简称", "3M报价", "6M报价", "额度"], ["000001.SZ", "甲股份", 0.3, 0.31, 1000], ["000002.SZ", "乙股份", "-", "-", 0]]}))
+    assert len(both["rows"]) == 2 and both["sheets"] == ["香草看涨报价"]            # “7095”分页的报价不是香草看涨，不读
+    assert both["caps"] == {"sz000001": 1000.0, "sz000002": 0.0} and both["quota_sheets"] == ["7095"]
+
+
+def test_quota_upload_marks_dropped_quota_as_signal(app):  # noqa: F811
+    c = TestClient(app)
+    login_as_admin(c)
+    book = long_book([["000001.SZ", "甲股份", "van", "100%", "3.00%", "", "6.00%", "", "", 500],
+                      ["600000.SH", "乙股份", "van", "100%", "4.00%", "", "7.00%", "", "", 500]])
+    head = ["标的代码", "标的名称", "参考额度（万）"]
+    up = lambda content, **p: c.post("/api/quotes/upload", params={"broker": "甲证券", **p}, content=content)   # noqa: E731
+    # 额度表可以先传（这时这家当天还没有报价）
+    r = up(_quota_book({"A股": [head, ["000001.SZ", "甲股份", 500], ["600000.SH", "乙股份", 500]]}), filename=f"7095标的列表 {DAYS[2]}.xlsx").json()
+    assert (r["quota"], r["quota_only"], r["count"], r["has_quotes"]) == (2, True, 0, False)
+    assert up(book, date=DAYS[2]).status_code == 200 and up(book, date=DAYS[3]).status_code == 200
+    d = c.get("/api/quotes").json()
+    assert d["signals"] == [] and [(b["quota"], b["quota_prev"]) for b in d["brokers"]] == [(False, True)]     # 今天还没传额度表：不比
+    # 第二天的额度表里没有乙股份了 → 算没有额度
+    r = up(_quota_book({"A股": [head, ["000001.SZ", "甲股份", 500]]}), date=DAYS[3]).json()
+    assert r["quota_only"] and r["has_quotes"]
+    d = c.get("/api/quotes").json()
+    assert [(s["code"], s["level"], s["quota"][0]["cap"], s["quota"][0]["cap_p"]) for s in d["signals"]] == [("sh600000", "obs", 0.0, 500.0)]
+    assert "没有额度了" in d["signals"][0]["text"] and d["brokers"][0]["quota"]
+    s = c.get("/api/quotes/stock/sh600000").json()
+    assert {q["quota"] for q in s["quotes"]} == {0.0} and s["signals"][0]["level"] == "obs"
+    # 报价重传不会把额度冲掉；删掉这一天，额度也一起删
+    assert up(book, date=DAYS[3]).status_code == 200 and len(c.get("/api/quotes").json()["signals"]) == 1
+    assert c.post("/api/quotes/remove", json={"date": DAYS[3], "broker": "甲证券"}).status_code == 200
+    assert up(book, date=DAYS[3]).status_code == 200 and c.get("/api/quotes").json()["signals"] == []

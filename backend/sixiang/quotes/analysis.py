@@ -9,7 +9,7 @@
   说明是券商定的最低价，不反映这只票本身，不参与“偏贵 / 偏便宜”。
 - 期权费异动（主名单，2026-12-01 起）：同一家券商和它上一份比，平值 1 / 3 个月期权费先扣掉这家当天的整体调价（同类、同期限相对变动的中位数），
   看单只票多涨了多少（ex_abs 百分点、ex_rel 相对）。三档门槛 SIG_OBS / SIG_WATCH / SIG_HIGH（临时值，攒两周再校准）：
-  观察 = 一家多涨 ≥ SIG_OBS，或一家额度变小；关注 = 两家以上同步 ≥ SIG_WATCH，或两家 ≥ SIG_HIGH 且有一家额度变小，或两家额度变小；
+  观察 = 一家多涨 ≥ SIG_OBS，或一家额度变小（额度表里的额度比这家上一份小；不在表里算 0）；关注 = 两家以上同步 ≥ SIG_WATCH，或两家 ≥ SIG_HIGH 且有一家额度变小，或两家额度变小；
   高置信 = 三家以上同步 ≥ SIG_HIGH，或已到关注且最近 SIG_DAYS 个报价日里至少两天出现（连续出现，或峰值比之前高）。
   一家券商当天超过 SIG_SYS 的票都够得上最低一档：算这家整体收紧，当天不逐只定级。和上一份完全一样的报价不算（没更新）。
   降档（不排除，最多降一档）：波动本身在变（RV20 ÷ RV60 不在 RV_STATE 内）、量价异常（最近一个交易日涨跌超过 SPOT_RET 或成交量超过 20 日均量的 SPOT_VOL 倍）、
@@ -290,7 +290,7 @@ def excess_moves(t: pd.DataFrame, p: pd.DataFrame) -> pd.DataFrame:
 def day_hits(today: pd.DataFrame, prev: dict[str, pd.DataFrame]) -> dict:
     """这一天每家券商哪些票的期权费跳升了。
     hits：code, broker, rank（3 够观察线 / 2 够关注线 / 1 够最低线）, tenor, fee, fee_p, base, ex_abs, ex_rel, uniform, prev_date；
-    quota：code, broker, cap, cap_p（额度变小的）；brokers：每家当天的情况（整体调价、是不是没更新、是不是整体收紧）。"""
+    quota：code, broker, cap, cap_p（额度变小的；用额度表里的额度，不在表里算 0）；brokers：每家当天的情况（整体调价、是不是没更新、是不是整体收紧）。"""
     rows, quota, info = [], [], []
     for broker, p in prev.items():
         t = today[today.broker == broker]
@@ -316,8 +316,8 @@ def day_hits(today: pd.DataFrame, prev: dict[str, pd.DataFrame]) -> dict:
                 rows.append({"code": r.code, "broker": broker, "rank": int(r.rank), "tenor": int(r.tenor), "fee": float(r.fee), "fee_p": float(r.fee_p),
                              "base": float(r.base), "ex_abs": float(r.ex_abs), "ex_rel": float(r.ex_rel), "prev_date": pd_date,
                              "uniform": bool(sp["size"] >= 3 and sp["min"] > 0 and sp["min"] >= UNIFORM * sp["max"])})
-        if "cap" in t and t.cap.notna().any() and p.cap.notna().any():
-            c = pd.DataFrame({"cap": t.groupby("code").cap.max(), "cap_p": p.groupby("code").cap.max()}).dropna()
+        if "quota" in t and "quota" in p and t.quota.notna().any() and p.quota.notna().any():      # 两份都有额度表才比
+            c = pd.DataFrame({"cap": t.groupby("code").quota.max(), "cap_p": p.groupby("code").quota.max()}).dropna()
             for code, r in c[c.cap < c.cap_p].iterrows():
                 quota.append({"code": code, "broker": broker, "cap": float(r.cap), "cap_p": float(r.cap_p), "prev_date": pd_date})
     return {"hits": rows, "quota": quota, "brokers": info}
@@ -359,7 +359,7 @@ def grade(day: dict, past: list[dict[str, float]], flags: dict[str, list[dict]] 
         hits = sorted(x["hits"], key=lambda h: -h["ex_abs"])
         parts = [f"{h['broker']} {h['tenor']} 个月平值 {h['fee_p'] * 100:.2f}% → {h['fee'] * 100:.2f}%，扣掉这家当天整体调价（{h['base'] * 100:+.1f}%）后多涨 "
                  f"{h['ex_abs'] * 100:.2f} 个百分点（{h['ex_rel'] * 100:+.0f}%）" for h in hits]
-        parts += [f"{q['broker']} 额度从 {q['cap_p']:g} 万变成 {q['cap']:g} 万" for q in x["quota"]]
+        parts += [f"{q['broker']} 额度从 {q['cap_p']:g} 万变成 {q['cap']:g} 万" + ("（没有额度了）" if q["cap"] <= 0 else "") for q in x["quota"]]
         out.append({"code": code, "level": level, "raw_level": raw, "label": LEVELS[level], "weak": bool(fl) and raw == "obs", "value": peak,
                     "brokers": hits, "quota": x["quota"], "days": 1 + len(earlier), "flags": fl, "text": "；".join(parts)})
     out.sort(key=lambda s: (-order.index(s["level"]), s["weak"], -s["value"]))

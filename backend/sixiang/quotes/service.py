@@ -223,12 +223,19 @@ class QuoteService:
             raise ValueError("文件名里看不出报价日期，请手动选一下日期")
         dt.date.fromisoformat(date)
         parsed = parse_workbook(data)
-        rows = parsed["rows"]
-        n = self.store.save(date, broker, rows, source, filename, by)
-        self._after_ingest(date)
+        rows, caps = parsed["rows"], parsed.get("caps") or {}
+        n = self.store.save(date, broker, rows, source, filename, by) if rows else 0
+        if caps:                                   # 额度表：和报价分开存。只有额度的文件不动这家当天的报价
+            self.store.save_caps(date, broker, caps)
+        if rows:
+            self._after_ingest(date)
         quoted = {r["code"] for r in rows}
-        return {"date": date, "broker": broker, "count": n, "codes": len(quoted), "sheets": parsed["sheets"],
-                "unquoted": len(set(parsed["listed"]) - quoted)}
+        out = {"date": date, "broker": broker, "count": n, "codes": len(quoted), "sheets": parsed["sheets"],
+               "unquoted": len(set(parsed["listed"]) - quoted)}
+        if caps:
+            out |= {"quota": len(caps), "quota_sheets": parsed.get("quota_sheets") or [], "quota_only": not rows,
+                    "has_quotes": any(d["date"] == date and d["broker"] == broker for d in self.store.days())}
+        return out
 
     # ---------------------------------------------------------- 日子
     def dates(self) -> list[str]:
@@ -403,6 +410,8 @@ class QuoteService:
             "brokers": [{"broker": d["broker"], "source": d["source"], "count": d["count"], "uploaded_at": d["uploaded_at"],
                          "uploaded_by": d["uploaded_by"], "codes": int(today[today.broker == d["broker"]].code.nunique()),
                          "prev_date": prev_dates.get(d["broker"]),
+                         "quota": bool(today[today.broker == d["broker"]].quota.notna().any()),
+                         "quota_prev": bool(d["broker"] in prev and prev[d["broker"]].quota.notna().any()),
                          "unchanged": bool((moves.get(d["broker"]) or {}).get("unchanged")),
                          "systemic": bool((moves.get(d["broker"]) or {}).get("systemic")),
                          "base": (moves.get(d["broker"]) or {}).get("base")} for d in brokers_today],
@@ -504,7 +513,7 @@ class QuoteService:
         return _clean({
             "code": code, "name": name, "kind": today.kind.iloc[0] if len(today) else None, "date": d,
             "quotes": [{"broker": r.broker, "strike": int(r.strike), "tenor": int(r.tenor), "fee": float(r.fee), "floor": bool(r.floor),
-                        "cap": None if pd.isna(r.cap) else float(r.cap)} for r in today.sort_values(["broker", "strike", "tenor"]).itertuples()],
+                        "cap": None if pd.isna(r.cap) else float(r.cap), "quota": None if pd.isna(r.quota) else float(r.quota)} for r in today.sort_values(["broker", "strike", "tenor"]).itertuples()],
             "vols": vols, "history": history,
             "signals": [x for x in a["signals"] if x["code"] == code],
             "anomalies": [x for x in a["anomalies"] if x["code"] == code],

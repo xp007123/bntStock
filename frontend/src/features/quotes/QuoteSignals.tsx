@@ -54,6 +54,7 @@ export default function Signals({ d }: { d: QuoteDay }) {
     ...d.brokers.filter(b => b.unchanged).map(b => `${b.broker} 这份和上一份完全一样，可能还没更新，今天不参与比较`),
     ...d.brokers.filter(b => b.systemic).map(b => `${b.broker} 今天给很多票都涨了价，算整体收紧，不逐只定级`),
   ]
+  const quota = d.brokers.filter(b => b.quota && b.quota_prev).map(b => b.broker)
   const hasSince = d.signals.some(s => s.since)
   return (
     <>
@@ -65,6 +66,7 @@ export default function Signals({ d }: { d: QuoteDay }) {
         <p className="small muted">
           今天能比的：{fresh.length ? fresh.map(b => b.broker).join('、') : '没有'}。
           {notes.length > 0 && <> {notes.join('；')}。</>}
+          {' '}额度能比的：{quota.length ? quota.join('、') : '今天没有（要这家连着两份都有额度表）'}。
         </p>
       </section>
       {d.signals.length === 0 && <div className="card state">今天没有票够得上。期权费没有被单独大幅上调的。</div>}

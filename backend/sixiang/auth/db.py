@@ -230,6 +230,15 @@ option_quotes = Table(
 )
 
 # 报价异常的人工标记：一个人对一只票在一个报价日只留一条（再标就是改）
+quote_caps = Table(
+    "quote_caps", metadata,                                   # 券商给每只票的额度（万元）。来自额度表，和报价分开存，谁先传都行
+    Column("date", String(10), primary_key=True),
+    Column("broker", String(40), primary_key=True),
+    Column("code", String(12), primary_key=True),
+    Column("cap", Float, nullable=False),
+    Column("created_at", DateTime(), nullable=False),
+)
+
 quote_marks = Table(
     "quote_marks", metadata,
     Column("id", Integer, primary_key=True),

@@ -8,6 +8,10 @@
 - 宽表的另一种写法：列名形如 1M（100call）、2m( 80call )（期限在前、行权价在括号里）。
   例：中信中证资本每天的“期权报价表”的“香草看涨报价”分页。同一列名下的“上端分成”（1m（8080））不是香草看涨，不认。
 
+额度表（可以和报价在同一份文件里，也可以单独一份）：有“证券代码 / 标的代码”和名字里带“额度”的列，一行一只票。
+  例：中信中证资本报价表里的“7095”分页（额度 0 / 1000）；中金每天另发的“7095标的列表”（参考额度（万））。
+  用户 2026-12-01 确认：这个额度能代表香草看涨的额度；不在表里的票算没有额度。
+
 不报的格子留空就跳过。代码统一成行情库的写法（sz000001 / sh510050）。
 """
 from __future__ import annotations
@@ -103,6 +107,29 @@ def looks_like_quotes(head_rows: list[tuple]) -> bool:
     return any(_wide(n) or LONG.match(n) for n in names)
 
 
+def quota_sheet(rows: list[tuple]) -> dict[str, float]:
+    """额度表的一个分页：code → 额度（万元）。不是额度表就返回空。"""
+    for r in rows[:15]:
+        head = [str(c or "").strip() for c in r]
+        code_j = next((j for j, n in enumerate(head) if n in ("证券代码", "标的代码")), None)
+        cap_j = next((j for j, n in enumerate(head) if "额度" in n), None)
+        if code_j is not None and cap_j is not None:
+            break
+    else:
+        return {}
+    out: dict[str, float] = {}
+    for r in rows[rows.index(r) + 1:]:
+        code = norm_code(r[code_j] if code_j < len(r) else None)
+        v = r[cap_j] if cap_j < len(r) else None
+        if not code or v in (None, ""):
+            continue
+        try:
+            out[code] = float(str(v).replace(",", ""))
+        except ValueError:
+            continue
+    return out
+
+
 def _header(rows: list[tuple], limit: int = 15) -> int | None:
     for i, r in enumerate(rows[:limit]):
         if any(str(c or "").strip() == "证券代码" for c in r):
@@ -181,13 +208,14 @@ def parse_sheets(sheets: list[tuple[str, list[tuple]]]) -> dict:
 
 
 def parse_workbook(data: bytes) -> dict:
-    """读一份 .xlsx 报价表，结果同 parse_sheets。"""
+    """读一份 .xlsx 报价表，结果同 parse_sheets，另外多两项：caps（code → 额度，没有额度分页就是空）、quota_sheets（哪些分页是额度表）。
+    只有额度表、没有报价的文件也认（rows 为空）。"""
     try:
         wb = openpyxl.load_workbook(io.BytesIO(data), data_only=True, read_only=True)
     except Exception as exc:  # noqa: BLE001
         raise QuoteFileError("读不了这个文件，请上传 .xlsx 格式的报价表") from exc
     try:
-        sheets = []
+        sheets, caps, quota_sheets = [], {}, []
         for ws in wb.worksheets:
             if any(k in ws.title for k in SKIP_SHEETS):
                 continue
@@ -196,9 +224,21 @@ def parse_workbook(data: bytes) -> dict:
                 head.append(r)
                 if i >= 14:
                     break
+            is_quota = bool(quota_sheet(head + [()]))            # 只看表头像不像；像才整页读
+            rows = list(ws.iter_rows(values_only=True)) if is_quota or looks_like_quotes(head) else None
+            if rows is None:
+                continue
             if looks_like_quotes(head):
-                sheets.append((ws.title, list(ws.iter_rows(values_only=True))))
-        return parse_sheets(sheets)
+                sheets.append((ws.title, rows))
+            got = quota_sheet(rows) if is_quota else {}
+            if got:
+                caps.update(got)
+                quota_sheets.append(ws.title)
+        if not caps or any(_sheet(rows) for _, rows in sheets):
+            out = parse_sheets(sheets)
+        else:
+            out = {"rows": [], "sheets": [], "listed": []}
+        return {**out, "caps": caps, "quota_sheets": quota_sheets}
     finally:
         wb.close()
 

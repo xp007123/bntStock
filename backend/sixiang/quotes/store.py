@@ -7,7 +7,7 @@ import pandas as pd
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import Engine
 
-from ..auth.db import option_quotes, quote_days, quote_events, quote_marks
+from ..auth.db import option_quotes, quote_caps, quote_days, quote_events, quote_marks
 
 MARK_TAGS = ("关注", "能做", "不碰")
 
@@ -34,8 +34,23 @@ class QuoteStore:
                                                       "fee": r["fee"], "cap": r.get("cap")} for r in rows])
         return len(rows)
 
+    def save_caps(self, date: str, broker: str, caps: dict[str, float]) -> int:
+        """一家券商一天的额度表整份覆盖。"""
+        with self.engine.begin() as conn:
+            conn.execute(delete(quote_caps).where(quote_caps.c.date == date, quote_caps.c.broker == broker))
+            if caps:
+                at = _now()
+                conn.execute(insert(quote_caps), [{"date": date, "broker": broker, "code": c, "cap": float(v), "created_at": at} for c, v in caps.items()])
+        return len(caps)
+
+    def cap_days(self) -> set[tuple[str, str]]:
+        """哪些（日期, 券商）传过额度表。"""
+        with self.engine.connect() as conn:
+            return {(r.date, r.broker) for r in conn.execute(select(quote_caps.c.date, quote_caps.c.broker).distinct())}
+
     def remove(self, date: str, broker: str) -> bool:
         with self.engine.begin() as conn:
+            conn.execute(delete(quote_caps).where(quote_caps.c.date == date, quote_caps.c.broker == broker))
             conn.execute(delete(option_quotes).where(option_quotes.c.date == date, option_quotes.c.broker == broker))
             return conn.execute(delete(quote_days).where(quote_days.c.date == date, quote_days.c.broker == broker)).rowcount > 0
 
@@ -49,7 +64,8 @@ class QuoteStore:
         d = self.days()
         with self.engine.connect() as conn:
             ev = conn.execute(select(func.count(), func.max(quote_events.c.created_at))).first()
-        return f"{len(d)}:{max((x['uploaded_at'] for x in d), default='')}:{'|'.join(sorted(x['broker'] for x in d))[:200]}:{ev[0]}:{ev[1]}"
+            cp = conn.execute(select(func.count(), func.max(quote_caps.c.created_at))).first()
+        return f"{cp[0]}:{cp[1]}:" + f"{len(d)}:{max((x['uploaded_at'] for x in d), default='')}:{'|'.join(sorted(x['broker'] for x in d))[:200]}:{ev[0]}:{ev[1]}"
 
     def rename(self, old: str, new: str) -> int:
         """改券商名：这家所有日子的报价一起改。新名字已经有同一天的报价时不改（会撞在一起）。返回改了几份。"""
@@ -62,6 +78,7 @@ class QuoteStore:
                 raise ValueError(f"“{new}”在 {'、'.join(sorted(mine & theirs))} 已经有报价了，不能合并")
             conn.execute(update(option_quotes).where(option_quotes.c.broker == old).values(broker=new))
             conn.execute(update(quote_days).where(quote_days.c.broker == old).values(broker=new))
+            conn.execute(update(quote_caps).where(quote_caps.c.broker == old).values(broker=new))
         return len(mine)
 
     # ---------------------------------------------------------- 事件（解禁、公告）
@@ -91,9 +108,23 @@ class QuoteStore:
             q = q.where(option_quotes.c.code == code)
         if broker:
             q = q.where(option_quotes.c.broker == broker)
+        c = select(quote_caps.c.date, quote_caps.c.broker, quote_caps.c.code, quote_caps.c.cap)
+        if dates is not None:
+            c = c.where(quote_caps.c.date.in_(dates))
+        if broker:
+            c = c.where(quote_caps.c.broker == broker)
+        if code:
+            c = c.where(quote_caps.c.code == code)
         with self.engine.connect() as conn:
             rows = conn.execute(q).all()
-        return pd.DataFrame([r._mapping for r in rows], columns=["date", "broker", "code", "name", "kind", "strike", "tenor", "fee", "cap"])
+            caps = conn.execute(c).all()
+        has = self.cap_days()
+        df = pd.DataFrame([r._mapping for r in rows], columns=["date", "broker", "code", "name", "kind", "strike", "tenor", "fee", "cap"])
+        # quota：额度表里的额度（万元）。这家这天传过额度表、但这只票不在表里 → 0（没有额度）；没传过额度表 → 空
+        by = {(r.date, r.broker, r.code): r.cap for r in caps}
+        df["quota"] = [by.get((d, b, k), 0.0) if (d, b) in has else None for d, b, k in zip(df.date, df.broker, df.code)]
+        df["quota"] = df.quota.astype(float)
+        return df
 
     # ---------------------------------------------------------- 标记
     def mark(self, date: str, code: str, user_id: int, username: str, tag: str, note: str | None) -> None:

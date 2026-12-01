@@ -595,7 +595,9 @@ export type QuoteMarkTag = '关注' | '能做' | '不碰'
 export const QUOTE_MARK_TAGS: QuoteMarkTag[] = ['关注', '能做', '不碰']
 export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at?: string; uploaded_by?: string | null; prev_date: string | null
   /** unchanged：和上一份一模一样（多半没更新）；systemic：当天给很多票都涨了价，不逐只定级；base：个股 1 个月平值整体变了多少 */
-  unchanged?: boolean; systemic?: boolean; base?: number | null }
+  unchanged?: boolean; systemic?: boolean; base?: number | null
+  /** quota：这份有没有额度表；quota_prev：上一份有没有（两份都有才比额度） */
+  quota?: boolean; quota_prev?: boolean }
 export type QuoteParams = {
   sig_obs: [number, number]; sig_watch: [number, number]; sig_high: [number, number]; sig_days: number; sig_sys: number
   rv_state: [number, number]; spot_ret: number; spot_vol: number
@@ -640,7 +642,7 @@ export type QuoteCard = {
 }
 export type QuoteStock = {
   code: string; name: string | null; kind: 'stock' | 'etf' | null; date: string | null
-  quotes: { broker: string; strike: number; tenor: number; fee: number; floor: boolean; cap: number | null }[]
+  quotes: { broker: string; strike: number; tenor: number; fee: number; floor: boolean; cap: number | null; quota: number | null }[]
   vols: { tenor: number; rv: number | null; best_fee: number | null; best_broker: string | null; next_fee: number | null; next_broker: string | null; iv: number | null; ratio: number | null }[]
   unlocks?: { event_date: string; value: number | null; text: string | null }[]
   history: { date: string; broker: string; tenor: number; fee: number }[]
@@ -683,7 +685,9 @@ export async function uploadQuoteFile(file: File, broker: string, date?: string)
     try { const d = (await res.json()).detail; if (typeof d === 'string') message = d } catch { /* 非 JSON */ }
     throw new ApiError(res.status, message)
   }
-  return res.json() as Promise<{ date: string; broker: string; count: number; codes: number; sheets: string[]; unquoted: number }>
+  /** quota：读到几只票的额度；quota_only：这份文件只有额度、没有报价；has_quotes：这家这天有没有报价 */
+  return res.json() as Promise<{ date: string; broker: string; count: number; codes: number; sheets: string[]; unquoted: number
+    quota?: number; quota_sheets?: string[]; quota_only?: boolean; has_quotes?: boolean }>
 }
 export type QuoteUploadDay = { date: string; broker: string; source: 'excel' | 'feishu'; filename: string | null; count: number; uploaded_at: string; uploaded_by: string | null }
 export const useQuoteUploads = () =>
