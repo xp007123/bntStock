@@ -43,12 +43,26 @@ function StockView({ s }: { s: QuoteStock }) {
       <header className="qt-stock-head fade-in">
         <h1>{s.name ?? displayCode(s.code)}</h1>
         <span className="muted">{displayCode(s.code)}{s.kind === 'etf' ? ' · ETF' : ''} · {s.date} 的报价</span>
+        {s.signals.map(x => <span key={x.level} className={`qt-tag qt-t-${x.level}`} title={x.text}>期权费异动 · {x.label}</span>)}
         {s.anomalies.map(a => <span key={a.type + (a.broker ?? '')} className={`qt-tag qt-t-${a.type}`} title={a.text}>{a.label}</span>)}
       </header>
 
+      {s.signals.map(x => (
+        <section key={x.level} className="card">
+          <h2 className="card-title">期权费异动<span className={`qt-tag qt-t-${x.level}`}>{x.label}</span></h2>
+          <p className="small" style={{ margin: 0 }}>{x.text}。</p>
+          {x.flags.length > 0 && (
+            <ul className="qt-sig-flags small">
+              <li className="muted">{x.raw_level !== x.level ? '降了一档：' : '要打折扣看：'}</li>
+              {x.flags.map((f, i) => <li key={i}>{f.text}</li>)}
+            </ul>
+          )}
+        </section>
+      ))}
+
       {s.anomalies.length > 0 && (
         <section className="card">
-          <h2 className="card-title">哪里不对劲</h2>
+          <h2 className="card-title">其他值得留意的</h2>
           <ul className="qt-rules small" style={{ margin: 0, paddingLeft: 18 }}>{s.anomalies.map(a => <li key={a.type + (a.broker ?? '')}><b>{a.label}</b>：{a.text}</li>)}</ul>
         </section>
       )}

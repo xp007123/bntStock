@@ -2,22 +2,20 @@ import { useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Trash2 } from 'lucide-react'
-import {
-  markQuote, QUOTE_MARK_TAGS, type QuoteAnomaly, type QuoteAnomalyType, type QuoteDay, type QuoteMark, type QuoteMarkTag,
-  removeQuoteDay, unmarkQuote, useMe, useQuoteDay, useQuoteUploads,
-} from '../../api/client'
+import { type QuoteAnomaly, type QuoteAnomalyType, type QuoteDay, removeQuoteDay, useMe, useQuoteDay, useQuoteUploads } from '../../api/client'
 import SubNav, { PICK_TABS } from '../../components/SubNav'
 import { displayCode, fmtPct, trendClass } from '../../lib/format'
 import { LevelTrend, RatioHist } from './QuoteCharts'
 import { QuoteJobs, QuoteUpload } from './QuoteUpload'
 import { BrokerCompare, SectorMoves, Unlocks } from './QuoteInsights'
+import Signals, { MarkCell, useMarksByCode } from './QuoteSignals'
 import '../picks/picks.css'
 import './quotes.css'
 
 const PAGE = 60
-type Tab = 'list' | 'sector' | 'compare' | 'unlock' | 'stats'
+type Tab = 'list' | 'other' | 'sector' | 'compare' | 'unlock' | 'stats'
 
-/** 香草报价分析：今天哪些票的期权报价不对劲。上面一行是报价日和各家券商，下面用页签分开看：异常名单、按行业、券商对比、解禁、统计与口径。 */
+/** 香草报价分析：今天哪些票的期权费被单独涨了价。上面一行是报价日和各家券商，下面用页签分开看：期权费异动（三档）、其他观察、按行业、券商对比、解禁、统计与口径。 */
 export default function QuotesPage() {
   const [params, setParams] = useSearchParams()
   const date = params.get('date') ?? undefined
@@ -36,7 +34,8 @@ export default function QuotesPage() {
   const alerts = (d?.sectors ?? []).flatMap(b => b.sectors.filter(x => x.flags.includes('dropped') || x.flags.includes('raised')).map(x =>
     x.flags.includes('dropped') ? `${b.broker} 撤了${x.sector} ${Math.round(x.dropped_rate * 100)}% 的报价` : `${b.broker} 给${x.sector} ${Math.round(x.raised_rate * 100)}% 的票涨了价`))
   const tabs: { id: Tab; label: string; n?: number }[] = d?.date ? [
-    { id: 'list', label: '异常名单', n: new Set(d.anomalies.map(x => x.code)).size },
+    { id: 'list', label: '期权费异动', n: d.signals.length || undefined },
+    { id: 'other', label: '其他观察', n: new Set(d.anomalies.map(x => x.code)).size },
     { id: 'sector', label: '按行业看', n: alerts.length || undefined },
     { id: 'compare', label: '券商对比' },
     { id: 'unlock', label: '一个月内解禁', n: d.unlocks.length || undefined },
@@ -49,7 +48,7 @@ export default function QuotesPage() {
         <div>
           <Link to="/picks" className="back"><ArrowLeft size={14} />策略名单</Link>
           <h1>香草报价分析</h1>
-          <p className="muted">几家券商每天的个股、ETF 场外香草看涨期权报价，自动挑出报得不对劲的票。</p>
+          <p className="muted">几家券商每天的个股、ETF 场外香草看涨期权报价，自动找出期权费被单独涨价的票。</p>
         </div>
         {d && d.dates.length > 0 && (
           <label className="qt-date">报价日
@@ -65,7 +64,7 @@ export default function QuotesPage() {
           <>
             {d.date && (
               <div className="qt-brokerline">
-                {d.brokers.map(b => <span key={b.broker}><b>{b.broker}</b>{b.codes.toLocaleString()} 只</span>)}
+                {d.brokers.map(b => <span key={b.broker}><b>{b.broker}</b>{b.codes.toLocaleString()} 只{b.unchanged && <i className="qt-stale">和上一份一样</i>}</span>)}
                 <span className="muted">共 {d.codes?.toLocaleString()} 只（个股 {d.stocks?.toLocaleString()}、ETF {d.etfs}）</span>
               </div>
             )}
@@ -80,7 +79,8 @@ export default function QuotesPage() {
                 <nav className="seg qt-tabs" role="tablist">
                   {tabs.map(t => <button key={t.id} role="tab" aria-selected={tab === t.id} onClick={() => go({ tab: t.id })}>{t.label}{t.n ? <i>{t.n.toLocaleString()}</i> : null}</button>)}
                 </nav>
-                {tab === 'list' && <Anomalies d={d} />}
+                {tab === 'list' && <Signals d={d} />}
+                {tab === 'other' && <Anomalies d={d} />}
                 {tab === 'sector' && <SectorMoves d={d} />}
                 {tab === 'compare' && <BrokerCompare d={d} />}
                 {tab === 'unlock' && <Unlocks d={d} admin={admin} />}
@@ -130,15 +130,9 @@ function AdminTools({ d }: { d: QuoteDay }) {
 type Row = { code: string; name: string | null; kind: string | null; items: QuoteAnomaly[]; since: QuoteAnomaly['since'] }
 
 function Anomalies({ d }: { d: QuoteDay }) {
-  const me = useMe()
-  const qc = useQueryClient()
   const [filter, setFilter] = useState<QuoteAnomalyType | 'marked' | 'all'>('all')
   const [shown, setShown] = useState(PAGE)
-  const marks = useMemo(() => {
-    const m = new Map<string, QuoteMark[]>()
-    d.marks.forEach(x => m.set(x.code, [...(m.get(x.code) ?? []), x]))
-    return m
-  }, [d.marks])
+  const marks = useMarksByCode(d.marks)
   const rows = useMemo(() => {
     const byCode = new Map<string, Row>()
     d.anomalies.forEach(a => {
@@ -153,14 +147,9 @@ function Anomalies({ d }: { d: QuoteDay }) {
   const pick = (f: typeof filter) => { setFilter(f); setShown(PAGE) }
   const hasSince = rows.some(r => r.since)
 
-  async function setMark(code: string, tag: QuoteMarkTag | '', mine: QuoteMark | undefined) {
-    if (!tag) await unmarkQuote(d.date!, code)
-    else await markQuote({ date: d.date!, code, tag, note: mine?.note })
-    qc.invalidateQueries({ queryKey: ['quotes'] })
-  }
-
   return (
     <section className="card qt-list">
+      <p className="small muted qt-other-lead">这里是报价里其他值得留意的地方：和这家平时比偏便宜 / 偏贵、几家报得差很多、近月特别贵、停报新报等。不算“期权费异动”，只作参考。</p>
       <div className="qt-chips" role="tablist" aria-label="按类型筛">
         <button aria-pressed={filter === 'all'} onClick={() => pick('all')}>全部<i>{rows.length}</i></button>
         {types.filter(t => d.counts[t]).map(t => (
@@ -170,12 +159,9 @@ function Anomalies({ d }: { d: QuoteDay }) {
       </div>
       <div className="table-wrap">
         <table className="qt-table">
-          <thead><tr><th>票</th><th>哪里不对劲</th>{hasSince && <th className="num">报价日到现在</th>}<th className="num">标记</th></tr></thead>
+          <thead><tr><th>票</th><th>哪里值得留意</th>{hasSince && <th className="num">报价日到现在</th>}<th className="num">标记</th></tr></thead>
           <tbody>
             {list.slice(0, shown).map(r => {
-              const ms = marks.get(r.code) ?? []
-              const mine = ms.find(m => m.user_id === me.data?.id)
-              const others = ms.filter(m => m.user_id !== me.data?.id)
               return (
                 <tr key={r.code}>
                   <td className="qt-name">
@@ -188,15 +174,7 @@ function Anomalies({ d }: { d: QuoteDay }) {
                     ))}
                   </td>
                   {hasSince && <td className={`num ${trendClass(r.since?.ret)}`}>{r.since ? <>{fmtPct(r.since.ret, 1)}<small>{r.since.days} 个交易日</small></> : <span className="muted">—</span>}</td>}
-                  <td className="qt-marks">
-                    <select className={`qt-mark-sel ${mine ? 'on' : ''}`} value={mine?.tag ?? ''} aria-label="标记"
-                            onChange={e => setMark(r.code, e.target.value as QuoteMarkTag | '', mine)}>
-                      <option value="">{mine ? '取消标记' : '标记'}</option>
-                      {QUOTE_MARK_TAGS.map(t => <option key={t} value={t}>{t}</option>)}
-                    </select>
-                    {others.length > 0 && <small className="muted">{others.map(m => `${m.username}：${m.tag}`).join('，')}</small>}
-                    {mine?.note && <small className="muted">备注：{mine.note}</small>}
-                  </td>
+                  <MarkCell date={d.date!} code={r.code} marks={marks.get(r.code) ?? []} />
                 </tr>
               )
             })}
@@ -210,6 +188,9 @@ function Anomalies({ d }: { d: QuoteDay }) {
 }
 
 // ---------------------------------------------------------------- 统计
+const pp = (v: number) => +(v * 100).toFixed(2)
+const pct = (v: number) => `${Math.round(v * 100)}%`
+
 function Stats({ d }: { d: QuoteDay }) {
   const [tenor, setTenor] = useState<'m1' | 'm3'>('m3')
   const s = d.stats
@@ -220,10 +201,10 @@ function Stats({ d }: { d: QuoteDay }) {
       <section className="qt-stats-grid">
         <div className="card">
           <h2 className="card-title">报价折合的波动率 ÷ 实际波动<span className="muted">个股 · 3 个月平值 · 各家最低价</span></h2>
-          {s.ratio_hist.length ? <RatioHist hist={s.ratio_hist} cheap={p?.cheap} rich={p?.rich} /> : <div className="state">没有行情可比</div>}
+          {s.ratio_hist.length ? <RatioHist hist={s.ratio_hist} /> : <div className="state">没有行情可比</div>}
           <p className="small muted">
-            中位数 {s.median_ratio?.toFixed(2) ?? '—'} 倍：大于 1 说明券商报得比这些票近期的实际波动贵，小于 1 是便宜。
-            {p && <> 蓝色是“偏便宜”（≤ {p.cheap}），紫色是“偏贵”（≥ {p.rich}）。</>}
+            中位数 {s.median_ratio?.toFixed(2) ?? '—'} 倍：券商卖期权要算上对冲成本和利润，报价折合的波动率一般都比实际波动高，而且各家高得不一样。
+            所以“偏便宜 / 偏贵”不拿 1 当标准，而是和这家券商自己的一般水平比。
             {d.rv_asof && <> 实际波动用 {d.rv_asof} 及之前的日线算。</>}
           </p>
         </div>
@@ -240,7 +221,20 @@ function Stats({ d }: { d: QuoteDay }) {
         </div>
       </section>
       <section className="card">
-        <h2 className="card-title">标出来之后怎么样了<span className="muted">报价日收盘到现在最新收盘</span></h2>
+        <h2 className="card-title">期权费异动的票后来怎么样了<span className="muted">报价日收盘到现在最新收盘</span></h2>
+        {s.since_by_level.length ? (
+          <table className="qt-table compact">
+            <thead><tr><th>档</th><th className="num">只数</th><th className="num">平均涨跌</th><th className="num">涨的占比</th></tr></thead>
+            <tbody>{s.since_by_level.map(x => (
+              <tr key={x.level}><td><span className={`qt-tag qt-t-${x.level}`}>{x.label}</span></td><td className="num">{x.n}</td>
+                <td className={`num ${trendClass(x.mean)}`}>{fmtPct(x.mean, 2)}</td><td className="num">{Math.round(x.up * 100)}%</td></tr>
+            ))}</tbody>
+          </table>
+        ) : <div className="state">{d.signals.length ? '这一天之后还没有新的行情，过几个交易日再看。' : '这一天没有异动的票。'}</div>}
+        <p className="small muted">“期权费被单独涨价，是不是有人在提前买”现在还只是猜想。攒一两个月，看三档各自后来的涨跌，才知道准不准。</p>
+      </section>
+      <section className="card">
+        <h2 className="card-title">其他观察标出来之后怎么样了<span className="muted">报价日收盘到现在最新收盘</span></h2>
         {s.since_by_type.length ? (
           <table className="qt-table compact">
             <thead><tr><th>异常</th><th className="num">只数</th><th className="num">平均涨跌</th><th className="num">涨的占比</th></tr></thead>
@@ -253,11 +247,23 @@ function Stats({ d }: { d: QuoteDay }) {
         <p className="small muted">只看这一天标出来的票。想知道哪种异常有用，要攒多天一起看，一天的结果说明不了什么。</p>
       </section>
       <Basics />
-      {!p ? <PlainRules /> : (
+      {!p ? <PlainRules /> : (<>
       <section className="card qt-rules">
-        <h2 className="card-title">怎么挑的</h2>
+        <h2 className="card-title">期权费异动怎么分档</h2>
         <ul className="small">
-          <li><b>报价偏便宜 / 偏贵</b>：把平值期权费当成期权价格，反推出报价折合的年化波动率，和这只票近期的实际波动比（3 个月对近 60 天，没有 3 个月就看 1 个月对近 20 天）。取几家里最便宜的那个报价，≤ {p.cheap} 倍算偏便宜，≥ {p.rich} 倍算偏贵。</li>
+          <li><b>先扣掉整体调价</b>：同一家券商，今天的平值期权费（1 个月、3 个月）和它上一份比。先算这家当天整体涨跌了多少（所有票变动的中间值），扣掉以后，看这只票<b>多涨</b>了多少。个股和 ETF 分开算。</li>
+          <li><b>观察</b>：有一家多涨了 {pp(p.sig_obs[0])} 个百分点以上，且相对多涨 {pct(p.sig_obs[1])} 以上；或者有一家把这只票的额度调小了。</li>
+          <li><b>关注</b>：两家以上同时多涨 {pp(p.sig_watch[0])} 个百分点以上、相对 {pct(p.sig_watch[1])} 以上；或者两家多涨 {pp(p.sig_high[0])} 个百分点以上（相对 {pct(p.sig_high[1])} 以上）且有一家额度调小；或者两家额度都调小。</li>
+          <li><b>高置信</b>：三家以上同时多涨 {pp(p.sig_high[0])} 个百分点以上、相对 {pct(p.sig_high[1])} 以上；或者已经到“关注”，并且最近 {p.sig_days} 个报价日里至少两天出现（连着出现，或者这次涨得比之前更多）。</li>
+          <li><b>不逐只定级的情况</b>：一家券商当天有 {pct(p.sig_sys)} 以上的票都够得上最低一档，算这家整体收紧；一家的报价和上一份完全一样，算没更新。这两种当天都不参与。</li>
+          <li><b>降一档（不排除）</b>：近 20 天的波动 ÷ 近 60 天的波动不在 {p.rv_state[0]}–{p.rv_state[1]} 之间（波动本身在变，期权费跟着变不奇怪）；最近一个交易日涨跌超过 {pct(p.spot_ret)}，或成交量超过 20 日均量的 {p.spot_vol} 倍；一个月内有解禁，或近 7 天有业绩、重组、增减持这类公告；这家把各个期限一起上调（像整体重新定价）；所在行业这家当天普遍涨价。有其中任何一条就降一档，“观察”不再往下降，只标出来。</li>
+          <li><b>门槛是临时的</b>：这些数是按头几天的报价定的，攒两周以后会再校准。</li>
+        </ul>
+      </section>
+      <section className="card qt-rules">
+        <h2 className="card-title">“其他观察”怎么挑的</h2>
+        <ul className="small">
+          <li><b>报价偏便宜 / 偏贵</b>：把平值期权费折成年化波动率，除以这只票近期的实际波动（3 个月对近 60 天，没有 3 个月就看 1 个月对近 20 天），得到一个倍数。再除以这家券商所有票的一般倍数（中间值），也就是和这家自己平时比。几家都报时取扣完后最便宜的那家：≤ {p.cheap} 算偏便宜，≥ {p.rich} 算偏贵。</li>
           <li><b>比上次涨价 / 降价</b>：同一家券商和它上一份比，1 个月或 3 个月平值期权费变了 {Math.round(p.jump_rel * 100)}% 以上，且至少 {(p.jump_abs * 100).toFixed(1)} 个百分点。</li>
           <li><b>换了一档</b>：有的券商按档报价（很多票的报价完全一样，一档至少 {p.tier_min} 只）。同一家券商把这只票从一档换到另一档。已经算涨价 / 降价的不重复，贴着保底价的不算。</li>
           <li><b>券商报价分歧</b>：先扣掉各家平时的贵贱再比。每家的报价和各家中间价比，一般贵多少（按期限、再按价位从低到高分 {p.segments} 段分别算，因为各家定价的坡度不一样；和别家共同报价不到 {p.level_min} 只的不扣）。扣完以后，同一只票同一期限高的还是低的 {p.split_ratio} 倍以上，且原始报价至少差 {(p.split_abs * 100).toFixed(0)} 个百分点。三家以上时会指出哪家偏得最多。</li>
@@ -267,7 +273,7 @@ function Stats({ d }: { d: QuoteDay }) {
           <li><b>保底价不算</b>：同一家券商一大批票（≥ {p.floor_min} 只）报同一个最低价，是券商定的下限，不说明这只票便宜，不参与偏便宜 / 偏贵。这一天有 {d.floor_rows?.toLocaleString()} 条这样的报价。</li>
         </ul>
       </section>
-      )}
+      </>)}
     </>
   )
 }
@@ -280,10 +286,10 @@ function Basics() {
       <ul className="small">
         <li><b>平值</b>：行权价等于买入当天的股价（报价表里的“100%”）。到期时股价涨了多少，就赚多少；没涨就只亏期权费。下面的比较默认都用平值报价，因为各家都报、最好比。</li>
         <li><b>期权费</b>：买这份期权要付的钱，占名义本金的百分比。比如 3 个月平值报 8%，买 100 万名义本金要付 8 万。</li>
-        <li><b>报价折合的波动率（隐含波动率）</b>：期权费越贵，说明券商认为这只票接下来波动越大。用标准的期权定价公式（Black-Scholes，利率和分红按 0 算）把期权费倒推回去，得到一个年化波动率，就是券商报价里“隐含”的波动预期。平值时公式可以直接解：期权费 = 2N(σ√T / 2) − 1，T 是期限（年）。</li>
+        <li><b>为什么能直接代进公式</b>：期权费已经是“除以股价”以后的比例。券商报的是占名义本金的百分比，名义本金按签约时的股价算，所以它就是定价公式里的“期权价格 ÷ 股价”，可以直接代进去。</li>
+        <li><b>报价折合的波动率</b>：期权费越贵，折出来的波动率越高。用标准的期权定价公式（Black-Scholes，利率和分红按 0 算）把期权费倒推回去，得到一个年化波动率。平值时公式可以直接解：期权费 = 2N(σ√T / 2) − 1，T 是期限（年）。<b>它不是券商自己用的隐含波动率</b>——各家的利率、分红、对冲成本假设都不一样，也不公开。这里只是用同一套假设把所有报价换算到同一把尺子上，方便横向比。</li>
         <li><b>实际波动（历史波动率）</b>：这只票过去一段时间真实的波动有多大。用复权后的日收盘价算每天的对数涨跌幅，取标准差，再乘 √252 换成年化。看多久的历史跟期限对上：1 个月看近 20 个交易日，3 个月看近 60 个，6 个月看近 120 个，12 个月看近 250 个；数据不到八成的不算。</li>
-        <li><b>两者之比</b>：报价折合的波动率 ÷ 实际波动。等于 1 说明券商按这只票过去的波动来定价；大于 1 是报得比历史波动贵（券商可能觉得后面会更颠簸，或者就是加了价），小于 1 是报得便宜。图里和“偏便宜 / 偏贵”用的就是这个比值。</li>
-        <li><b>用哪家的报价</b>：同一只票几家都报时，取最便宜的那家（保底价除外），因为去询价时能拿到的就是最低价。</li>
+        <li><b>两者之比</b>：报价折合的波动率 ÷ 实际波动。券商报价一般都比实际波动高两成左右，各家还不一样，所以这个比值不直接拿来判断贵不贵，而是再和这家券商自己的一般水平比。</li>
         <li><b>ETF</b>：实际波动用 ETF 自己的日线算，口径和个股一样。</li>
       </ul>
     </section>
@@ -296,7 +302,7 @@ function PlainRules() {
     <section className="card qt-rules">
       <h2 className="card-title">这些标签是什么意思</h2>
       <ul className="small">
-        <li><b>报价偏便宜 / 偏贵</b>：把期权费折算成“券商认为这只票会有多大波动”，和它近期实际的波动比。明显更低是偏便宜，明显更高是偏贵。</li>
+        <li><b>报价偏便宜 / 偏贵</b>：把期权费折算成波动率，和这只票近期实际的波动比，再和这家券商自己平时的水平比。明显更低是偏便宜，明显更高是偏贵。</li>
         <li><b>比上次涨价 / 降价、换了一档</b>：同一家券商，和它上一份报价比，这只票的期权费变了不少。</li>
         <li><b>券商报价分歧</b>：几家券商对同一只票报得差很多。比之前已经扣掉了“这家平时就比别家贵一点”的部分。</li>
         <li><b>近月特别贵</b>：1 个月的报价相对 3 个月贵得反常，说明券商给最近一个月单独加了价，可能近期有事。</li>

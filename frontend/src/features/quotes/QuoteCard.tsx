@@ -4,10 +4,12 @@ import type { QuoteCard as Card } from '../../api/client'
 import '../picks/picks.css'
 import './quotes.css'
 
-/** 选股页上和各个策略并排的一张卡：最近一份券商香草期权报价里，有几只票的报价不对劲。只放一句结论、一条提示、三只票。 */
+/** 选股页上和各个策略并排的一张卡：最近一份券商香草期权报价里，有几只票的期权费被单独涨了价。只放一句结论、一条提示、三只票。 */
 export default function QuoteCard({ c, full = false }: { c: Card; full?: boolean }) {
   const when = c.date ? `${c.date.slice(5)} · ${c.brokers} 家券商` : '还没有报价'
   const alert = c.sector_alerts?.[0]
+  const strong = (c.signals?.high ?? 0) + (c.signals?.watch ?? 0)
+  const title = strong ? `${strong} 只票期权费异动值得关注` : c.signals?.obs ? `${c.signals.obs} 只票期权费有异动，先观察` : '今天没有明显的期权费异动'
   return (
     <Link to="/picks/quotes" className={`card sc ${full ? 'full' : ''}`}>
       <div className="sc-top">
@@ -16,11 +18,11 @@ export default function QuoteCard({ c, full = false }: { c: Card; full?: boolean
       </div>
       {c.date ? (
         <div className="sc-body">
-          <div className="sc-title">{c.flagged.toLocaleString()} 只票报价有异常</div>
+          <div className="sc-title">{title}</div>
           {alert && <p className="qt-card-alert">{alert}</p>}
           <ul className="sc-stars">
             {c.stars.slice(0, 3).map(x => (
-              <li key={x.code}><span>{x.name}</span><i className={`qt-t-${x.type}`}>{x.label.replace('报价', '')}</i></li>
+              <li key={x.code}><span>{x.name}</span><i className={`qt-t-${x.type}`}>{x.label}</i></li>
             ))}
           </ul>
         </div>

@@ -27,6 +27,9 @@ MIN_KEEP = 0.6          # 飞书取到的报价条数少于上一份的六成，
 NOTICE_DAYS = 30        # 个股展开：报价日之前看多少天的公告
 UNLOCK_QUERY = "未来3个月限售解禁，解禁日期，解禁数量占流通股比例"      # 问财；自己写日期区间会被截断，只能这么问
 UNLOCK_MIN = 1.0        # 解禁占流通股不到 1% 的不列
+NOTICE_KEYS = ("业绩预告", "业绩快报", "年度报告", "半年度报告", "季度报告", "重大资产", "重组", "收购", "增持", "减持", "回购",
+               "向特定对象发行", "非公开发行", "停牌", "复牌", "异常波动", "要约", "控制权")   # 算“重大公告”的标题关键词
+EVENT_DAYS = 7          # 异动降档：报价日前几天内的重大公告
 NEAR_NOTICES = 30       # “近月特别贵”的票最多给多少只自动查公告
 
 
@@ -39,6 +42,7 @@ class QuoteService:
         self.store, self.market, self.etf = store, market, etf
         self._ifind = ifind                  # 取 iFinD 客户端的函数（没配凭证时抛错）
         self._cache: dict[tuple, dict] = {}
+        self._hit_cache: dict[tuple, dict] = {}
         self._lock = threading.Lock()
         self._jobs = threading.Lock()        # 飞书 / ETF 同一时间只跑一个
         self.status: dict[str, dict] = {}    # 最近一次飞书取数、ETF 同步的结果（管理页显示）
@@ -143,7 +147,10 @@ class QuoteService:
                 except (TypeError, ValueError):
                     continue
             self.store.save_events(date, rows, ("unlock",))
-            near = [a["code"] for a in self._analyze(date)["anomalies"] if a["type"] == "near" and a.get("kind") != "etf"][:NEAR_NOTICES]
+            res = self._analyze(date)
+            near = [x["code"] for x in res["signals"] if x.get("kind") != "etf"]
+            near += [a["code"] for a in res["anomalies"] if a["type"] == "near" and a.get("kind") != "etf"]
+            near = list(dict.fromkeys(near))[:NEAR_NOTICES]
             start = (dt.date.fromisoformat(date) - dt.timedelta(days=NOTICE_DAYS)).isoformat()
             notes = []
             for code in near:
@@ -159,7 +166,7 @@ class QuoteService:
                           for d, title, url in zip(tb.get("reportDate") or [], tb.get("reportTitle") or [], tb.get("pdfURL") or [])]
             self.store.save_events(date, notes, ("notice",))
             out = {"ok": True, "date": date, "unlocks": len(rows), "notices": len(notes),
-                   "message": f"{date}：未来 3 个月解禁 {len(rows)} 只；给 {len(near)} 只“近月特别贵”的票查了公告，共 {len(notes)} 条"}
+                   "message": f"{date}：未来 3 个月解禁 {len(rows)} 只；给 {len(near)} 只有异动或“近月特别贵”的票查了公告，共 {len(notes)} 条"}
         except Exception as exc:  # noqa: BLE001
             log.exception("查事件出错")
             out = {"ok": False, "message": str(exc)}
@@ -245,7 +252,7 @@ class QuoteService:
         try:
             snap, cur = self.market._current()
             cur.register("quote_codes", pd.DataFrame({"code": codes}))
-            frames.append(cur.execute("""SELECT d.code, CAST(d.date AS VARCHAR) AS date, d.close * d.adj_factor AS close
+            frames.append(cur.execute("""SELECT d.code, CAST(d.date AS VARCHAR) AS date, d.close * d.adj_factor AS close, d.volume
                                FROM daily d JOIN quote_codes USING (code) WHERE d.date >= CAST(? AS DATE) ORDER BY d.code, d.date""", [since]).df())
             data_end = snap.manifest.get("data_end")
         except Exception:  # noqa: BLE001  没有行情版本时只做不依赖行情的那几种异常
@@ -254,15 +261,12 @@ class QuoteService:
             frames.append(self.etf.closes(codes, since))
         frames = [f for f in frames if len(f)]
         if not frames:
-            return pd.DataFrame(columns=["code", "date", "close"]), data_end
+            return pd.DataFrame(columns=["code", "date", "close", "volume"]), data_end
         return pd.concat(frames, ignore_index=True).sort_values(["code", "date"]).reset_index(drop=True), data_end
 
     # ---------------------------------------------------------- 一天的全貌
-    def _analyze(self, date: str) -> dict:
-        key = (date, self.store.stamp(), self._market_id())
-        with self._lock:
-            if key in self._cache:
-                return self._cache[key]
+    def _frames(self, date: str):
+        """这一天各家的报价，和每家它自己的上一份。"""
         days = self.store.days()
         brokers_today = [d for d in days if d["date"] == date]
         prev_dates = {}
@@ -270,10 +274,67 @@ class QuoteService:
             earlier = [x["date"] for x in days if x["broker"] == d["broker"] and x["date"] < date]
             if earlier:
                 prev_dates[d["broker"]] = max(earlier)
-        want = sorted({date, *prev_dates.values()})
-        q = A.mark_floor(self.store.quotes(want))
+        q = A.mark_floor(self.store.quotes(sorted({date, *prev_dates.values()})))
         today = q[q.date == date]
         prev = {b: q[(q.date == d) & (q.broker == b)] for b, d in prev_dates.items()}
+        return days, brokers_today, prev_dates, q, today, prev
+
+    def _hits(self, date: str) -> dict:
+        """某一天的期权费跳升（不含定级）。前几天的结果要反复用，按报价版本缓存。"""
+        key = (date, self.store.stamp())
+        with self._lock:
+            if key in self._hit_cache:
+                return self._hit_cache[key]
+        *_, today, prev = self._frames(date)
+        out = A.day_hits(today, prev)
+        with self._lock:
+            self._hit_cache = {k: v for k, v in self._hit_cache.items() if k[1] == key[1]} | {key: out}
+        return out
+
+    def _flags(self, date: str, hits: dict, closes: pd.DataFrame, rv: pd.DataFrame, unlock_by: dict, notice_by: dict, sector: list[dict]) -> dict[str, list[dict]]:
+        """异动的票哪些要降档：波动本身在变、量价异常、事件窗口、所在行业这家整体涨价。"""
+        codes = {h["code"] for h in hits["hits"]} | {q["code"] for q in hits["quota"]}
+        out: dict[str, list[dict]] = {c: [] for c in codes}
+        lo, hi = A.RV_STATE
+        c = closes[closes.code.isin(codes) & (closes.date <= date)] if len(closes) else closes
+        for code, g in c.groupby("code"):
+            fl = out[code]
+            if code in rv.index and 1 in rv.columns and 3 in rv.columns and pd.notna(rv.at[code, 1]) and pd.notna(rv.at[code, 3]) and rv.at[code, 3] > 0:
+                x = float(rv.at[code, 1] / rv.at[code, 3])
+                if not lo <= x <= hi:
+                    fl.append({"key": "vol_state", "text": f"近 20 天的波动是近 60 天的 {x:.2f} 倍，波动本身在{'放大' if x > hi else '收缩'}"})
+            if len(g) >= 2:
+                ret = float(g.close.iloc[-1] / g.close.iloc[-2] - 1)
+                parts = [f"最近一个交易日涨跌 {ret * 100:+.1f}%"] if abs(ret) > A.SPOT_RET else []
+                if "volume" in g and len(g) >= 6:
+                    avg = g.volume.iloc[-21:-1].mean()
+                    if avg and g.volume.iloc[-1] > A.SPOT_VOL * avg:
+                        parts.append(f"成交量是 20 日均量的 {g.volume.iloc[-1] / avg:.1f} 倍")
+                if parts:
+                    fl.append({"key": "spot", "text": "，".join(parts)})
+        end1 = (dt.date.fromisoformat(date) + dt.timedelta(days=31)).isoformat()
+        start = (dt.date.fromisoformat(date) - dt.timedelta(days=EVENT_DAYS)).isoformat()
+        sectors = self._sectors()
+        raised = {(b["broker"], x["sector"]) for b in sector for x in b["sectors"] if "raised" in x["flags"]}
+        for code in codes:
+            u = [e for e in unlock_by.get(code, []) if date < e["event_date"] <= end1 and (e["value"] or 0) >= UNLOCK_MIN]
+            if u:
+                out[code].append({"key": "event", "text": f"一个月内有解禁 {u[0]['value']:.1f}%（{u[0]['event_date'][5:]}）"})
+            n = sorted((e for e in notice_by.get(code, []) if e["event_date"] >= start and any(k in (e["text"] or "") for k in NOTICE_KEYS)),
+                       key=lambda e: e["event_date"], reverse=True)
+            if n:
+                out[code].append({"key": "event", "text": f"近 {EVENT_DAYS} 天有公告：{n[0]['text']}"})
+            for h in hits["hits"]:
+                if h["code"] == code and (h["broker"], sectors.get(code)) in raised:
+                    out[code].append({"key": "sector", "text": f"{h['broker']} 当天给{sectors[code]}的很多票都涨了价"})
+        return {k: v for k, v in out.items() if v}
+
+    def _analyze(self, date: str) -> dict:
+        key = (date, self.store.stamp(), self._market_id())
+        with self._lock:
+            if key in self._cache:
+                return self._cache[key]
+        days, brokers_today, prev_dates, q, today, prev = self._frames(date)
 
         codes = sorted(today.code.unique())
         start = (dt.date.fromisoformat(date) - dt.timedelta(days=400)).isoformat()
@@ -304,6 +365,17 @@ class QuoteService:
         notice_by: dict[str, list] = {}
         for e in events:
             (unlock_by if e["kind"] == "unlock" else notice_by).setdefault(e["code"], []).append(e)
+        # 期权费异动：今天的跳升 + 前几个报价日有没有出现过 → 三档；再按波动、量价、事件降档
+        hits = A.day_hits(today, prev)
+        earlier = sorted({d["date"] for d in days if d["date"] < date}, reverse=True)[:A.SIG_DAYS - 1]
+        past = [A.day_peaks(self._hits(d)) for d in earlier]
+        signals = A.grade(hits, past, self._flags(date, hits, closes, rv, unlock_by, notice_by, sector))
+        all_names = today.drop_duplicates("code").set_index("code")[["name", "kind"]].to_dict("index")
+        for x in signals:
+            n = all_names.get(x["code"]) or {}
+            x["name"], x["kind"] = n.get("name") or etf_names.get(x["code"]), n.get("kind")
+            x["since"] = since.get(x["code"])
+        moves = {m["broker"]: m for m in hits["brokers"]}
         for a in anomalies:
             if a["type"] != "near":
                 continue
@@ -330,15 +402,21 @@ class QuoteService:
             "date": date,
             "brokers": [{"broker": d["broker"], "source": d["source"], "count": d["count"], "uploaded_at": d["uploaded_at"],
                          "uploaded_by": d["uploaded_by"], "codes": int(today[today.broker == d["broker"]].code.nunique()),
-                         "prev_date": prev_dates.get(d["broker"])} for d in brokers_today],
+                         "prev_date": prev_dates.get(d["broker"]),
+                         "unchanged": bool((moves.get(d["broker"]) or {}).get("unchanged")),
+                         "systemic": bool((moves.get(d["broker"]) or {}).get("systemic")),
+                         "base": (moves.get(d["broker"]) or {}).get("base")} for d in brokers_today],
             "codes": len(codes),
             "stocks": int(today[today.kind == "stock"].code.nunique()),
             "etfs": int(today[today.kind == "etf"].code.nunique()),
             "floor_rows": int(today.floor.sum()),
+            "signals": signals,
+            "signal_counts": {k: sum(x["level"] == k for x in signals) for k in A.LEVELS},
+            "levels": A.LEVELS,
             "anomalies": anomalies,
             "counts": dict(Counter(a["type"] for a in anomalies)),
             "stats": {"ratio_hist": A.ratio_hist(bp[bp.kind == "stock"]), "median_ratio": _r(stock_ratio.median()) if len(stock_ratio) else None,
-                      "level": level, "since_by_type": _since_by_type(anomalies),
+                      "level": level, "since_by_type": _since_by_type(anomalies), "since_by_level": _since_by_level(signals),
                       "near_base": _r(nm.r.median()) if len(nm) else None},
             "compare": compare, "sectors": sector,
             "unlocks": unlocks[:40], "events_synced": synced,
@@ -369,6 +447,7 @@ class QuoteService:
         d = self._pick_date(date)
         if not d:
             return {"date": None, "dates": [], "brokers": [], "anomalies": [], "counts": {}, "marks": [], "types": A.TYPES, "params": A.PARAMS,
+                    "signals": [], "signal_counts": {k: 0 for k in A.LEVELS}, "levels": A.LEVELS,
                     "compare": [], "sectors": [], "unlocks": [], "events_synced": False}
         out = dict(self._analyze(d))
         out["dates"] = self.dates()
@@ -379,32 +458,28 @@ class QuoteService:
         """选股页上那张卡：最近一天报价进来了几家、多少只、多少只异常，挑几只最显眼的。"""
         d = self._pick_date(None)
         if not d:
-            return {"date": None, "brokers": 0, "codes": 0, "flagged": 0, "counts": {}, "stars": [], "marked": 0}
+            return {"date": None, "brokers": 0, "codes": 0, "flagged": 0, "signals": {k: 0 for k in A.LEVELS}, "counts": {}, "stars": [], "marked": 0}
         a = self._analyze(d)
-        flagged = {x["code"] for x in a["anomalies"]}
-        stars, seen = [], set()
-        for typ in ("cheap", "near", "split", "jump_up", "jump_down", "rich"):
-            for x in a["anomalies"]:
-                if x["type"] == typ and x["code"] not in seen and len(stars) < 5:
-                    stars.append({"code": x["code"], "name": x["name"] or x["code"], "label": x["label"], "type": typ, "value": x["value"]})
-                    seen.add(x["code"])
-        alerts = []
+        stars = [{"code": x["code"], "name": x["name"] or x["code"], "label": x["label"], "type": x["level"], "value": x["value"]}
+                 for x in a["signals"] if not x["weak"]][:5]
+        alerts = [f"{b['broker']} 今天整体涨价，不逐只定级" for b in a["brokers"] if b.get("systemic")]
+        alerts += [f"{b['broker']} 这份和上一份一样，可能还没更新" for b in a["brokers"] if b.get("unchanged")]
         for b in a["sectors"]:
             for sec in b["sectors"]:
                 if "dropped" in sec["flags"]:
                     alerts.append(f"{b['broker']} 撤了{sec['sector']} {sec['dropped_rate'] * 100:.0f}% 的报价")
                 elif "raised" in sec["flags"]:
                     alerts.append(f"{b['broker']} 给{sec['sector']} {sec['raised_rate'] * 100:.0f}% 的票涨了价")
-        return {"date": d, "brokers": len(a["brokers"]), "codes": a["codes"], "flagged": len(flagged), "counts": a["counts"],
-                "stars": stars, "marked": len({m["code"] for m in self.store.marks(date=d)}), "median_ratio": a["stats"]["median_ratio"],
-                "sector_alerts": alerts[:3]}
+        return {"date": d, "brokers": len(a["brokers"]), "codes": a["codes"], "flagged": len(a["signals"]), "signals": a["signal_counts"],
+                "counts": a["counts"], "stars": stars, "marked": len({m["code"] for m in self.store.marks(date=d)}),
+                "median_ratio": a["stats"]["median_ratio"], "sector_alerts": alerts[:3]}
 
     # ---------------------------------------------------------- 一只票
     def stock(self, code: str, date: str | None = None) -> dict:
         d = self._pick_date(date)
         hist = A.mark_floor(self.store.quotes(code=code)) if d else pd.DataFrame()
         if not d or hist.empty:
-            return {"code": code, "date": d, "quotes": [], "history": [], "vols": [], "anomalies": [], "marks": self.store.marks(code=code)}
+            return {"code": code, "date": d, "quotes": [], "history": [], "vols": [], "signals": [], "anomalies": [], "marks": self.store.marks(code=code)}
         # mark_floor 要和全表比才知道是不是保底价：用当天全表算
         full = A.mark_floor(self.store.quotes([d]))
         today = full[full.code == code]
@@ -431,6 +506,7 @@ class QuoteService:
             "quotes": [{"broker": r.broker, "strike": int(r.strike), "tenor": int(r.tenor), "fee": float(r.fee), "floor": bool(r.floor),
                         "cap": None if pd.isna(r.cap) else float(r.cap)} for r in today.sort_values(["broker", "strike", "tenor"]).itertuples()],
             "vols": vols, "history": history,
+            "signals": [x for x in a["signals"] if x["code"] == code],
             "anomalies": [x for x in a["anomalies"] if x["code"] == code],
             "marks": self.store.marks(code=code),
             "unlocks": [e for e in self.store.events(d, code) if e["kind"] == "unlock" and e["event_date"] > d],
@@ -473,6 +549,16 @@ def _since_by_type(anomalies: list[dict]) -> list[dict]:
         r = [a["since"]["ret"] for a in anomalies if a["type"] == typ and a.get("since")]
         if r:
             out.append({"type": typ, "label": label, "n": len(r), "mean": float(np.mean(r)), "up": float(np.mean([x > 0 for x in r]))})
+    return out
+
+
+def _since_by_level(signals: list[dict]) -> list[dict]:
+    """三档各自：报价日之后到现在，这些票平均涨了多少。用来验证“期权费异动”有没有用。"""
+    out = []
+    for level, label in A.LEVELS.items():
+        r = [x["since"]["ret"] for x in signals if x["level"] == level and x.get("since")]
+        if r:
+            out.append({"level": level, "label": label, "n": len(r), "mean": float(np.mean(r)), "up": float(np.mean([v > 0 for v in r]))})
     return out
 
 

@@ -7,8 +7,16 @@
   只用日线收盘价；行情库里没有的票（ETF 等）不算这一项。
 - 保底价：同一家券商、同一天、同一类（个股 / ETF）、同一行权价和期限，报价等于全表最低价且有不少于 FLOOR_MIN 只票报这个价，
   说明是券商定的最低价，不反映这只票本身，不参与“偏贵 / 偏便宜”。
-- 偏便宜 / 偏贵：各家券商里最便宜的那个（不是保底价的）平值报价，隐含波动率 ÷ 实际波动率 ≤ CHEAP / ≥ RICH。
-  先看 3 个月，没有 3 个月报价就看 1 个月。
+- 期权费异动（主名单，2026-12-01 起）：同一家券商和它上一份比，平值 1 / 3 个月期权费先扣掉这家当天的整体调价（同类、同期限相对变动的中位数），
+  看单只票多涨了多少（ex_abs 百分点、ex_rel 相对）。三档门槛 SIG_OBS / SIG_WATCH / SIG_HIGH（临时值，攒两周再校准）：
+  观察 = 一家多涨 ≥ SIG_OBS，或一家额度变小；关注 = 两家以上同步 ≥ SIG_WATCH，或两家 ≥ SIG_HIGH 且有一家额度变小，或两家额度变小；
+  高置信 = 三家以上同步 ≥ SIG_HIGH，或已到关注且最近 SIG_DAYS 个报价日里至少两天出现（连续出现，或峰值比之前高）。
+  一家券商当天超过 SIG_SYS 的票都够得上最低一档：算这家整体收紧，当天不逐只定级。和上一份完全一样的报价不算（没更新）。
+  降档（不排除，最多降一档）：波动本身在变（RV20 ÷ RV60 不在 RV_STATE 内）、量价异常（最近一个交易日涨跌超过 SPOT_RET 或成交量超过 20 日均量的 SPOT_VOL 倍）、
+  一个月内解禁或近几天有公告、这家各期限一起上移（最小的相对涨幅 ≥ 最大的 UNIFORM 倍，像整体重新定价）。
+- 偏便宜 / 偏贵（辅助）：每家券商每只票，隐含波动率 ÷ 实际波动率，再除以这家同类同期限的一般水平（中位数，不少于 REL_MIN 只才算），
+  取扣完后最便宜的那家：≤ REL_CHEAP 偏便宜，≥ REL_RICH 偏贵。先看 3 个月，没有就看 1 个月。保底价不参与。
+  （之前直接拿比值和 0.85 / 1.6 比；券商报价整体比实际波动贵两成左右，而且各家不一样，所以改成和这家自己比。）
 - 涨价 / 降价：同一家券商，和它上一份报价比，平值 1 个月或 3 个月的期权费变动 ≥ JUMP_REL 且 ≥ JUMP_ABS。
 - 券商分歧（扣掉各家平时的贵贱再比）：
   1. 各家“平时水平”：同一天两家以上都报了的票，每只票每个期限取各家平值报价的中间价（中位数），
@@ -41,7 +49,11 @@ import pandas as pd
 ATM = 100
 RV_DAYS = {1: 20, 2: 40, 3: 60, 6: 120, 12: 250}
 FLOOR_MIN = 8
-CHEAP, RICH = 0.85, 1.6
+REL_CHEAP, REL_RICH, REL_MIN = 0.75, 1.35, 30   # 2026-11-30 实测：扣掉各家水平后约 10% 的票在外面
+SIG_OBS, SIG_WATCH, SIG_HIGH = (0.01, 0.25), (0.007, 0.20), (0.005, 0.15)   # （多涨的百分点，相对幅度）。临时值：12-01 实测观察 7 只
+SIG_DAYS, SIG_SYS, SIG_BASE_MIN = 5, 0.10, 30     # 共同报价不到 SIG_BASE_MIN 只时算不出“整体调价”，按 0（不扣）
+RV_STATE, SPOT_RET, SPOT_VOL, UNIFORM = (0.8, 1.2), 0.03, 2.0, 0.6
+LEVELS = {"high": "高置信", "watch": "关注", "obs": "观察"}
 JUMP_REL, JUMP_ABS = 0.15, 0.003
 SPLIT_RATIO, SPLIT_ABS = 1.5, 0.01          # 2026-11-30 三家实测：分段扣完后 1.3 倍还有 327 只，1.5 倍 72 只（约 4%）
 LEVEL_MIN = 100
@@ -50,7 +62,8 @@ ODD_ABS = 0.001
 TIER_MIN = 10
 NEAR_RATIO = 1.25
 SECTOR_MIN, SECTOR_RATE, SECTOR_TIMES = 15, 0.3, 1.5
-PARAMS = {"cheap": CHEAP, "rich": RICH, "jump_rel": JUMP_REL, "jump_abs": JUMP_ABS, "split_ratio": SPLIT_RATIO,
+PARAMS = {"cheap": REL_CHEAP, "rich": REL_RICH, "sig_obs": SIG_OBS, "sig_watch": SIG_WATCH, "sig_high": SIG_HIGH, "sig_days": SIG_DAYS,
+          "sig_sys": SIG_SYS, "rv_state": RV_STATE, "spot_ret": SPOT_RET, "spot_vol": SPOT_VOL, "jump_rel": JUMP_REL, "jump_abs": JUMP_ABS, "split_ratio": SPLIT_RATIO,
           "split_abs": SPLIT_ABS, "floor_min": FLOOR_MIN, "level_min": LEVEL_MIN, "tier_min": TIER_MIN, "near_ratio": NEAR_RATIO,
           "sector_min": SECTOR_MIN, "sector_rate": SECTOR_RATE, "sector_times": SECTOR_TIMES,
           "segments": SEGMENTS, "odd_abs": ODD_ABS}
@@ -144,6 +157,28 @@ def best_price(today: pd.DataFrame, rv: pd.DataFrame) -> pd.DataFrame:
     return b
 
 
+def rel_price(today: pd.DataFrame, rv: pd.DataFrame) -> pd.DataFrame:
+    """每家券商每只票每个期限的平值报价（保底价除外）：ratio = 隐含 ÷ 实际，base = 这家同类同期限的一般水平，rel = ratio ÷ base。"""
+    cols = ["code", "kind", "tenor", "broker", "fee", "iv", "rv", "ratio", "base", "rel"]
+    a = _atm(today)
+    a = a[~a.floor & a.tenor.isin([1, 3])]
+    if a.empty:
+        return pd.DataFrame(columns=cols)
+    a = a[["code", "kind", "tenor", "broker", "fee"]].copy()
+    a["iv"] = [atm_iv(f, t) for f, t in zip(a.fee, a.tenor)]
+    a["rv"] = [rv.at[c, t] if c in rv.index and t in rv.columns else np.nan for c, t in zip(a.code, a.tenor)]
+    a["iv"], a["rv"] = a.iv.astype(float), a.rv.astype(float)
+    a["ratio"] = a.iv / a.rv
+    a = a[a.ratio.notna()]
+    if a.empty:
+        return pd.DataFrame(columns=cols)
+    g = a.groupby(["broker", "kind", "tenor"]).ratio
+    a["base"] = g.transform("median").where(g.transform("size") >= REL_MIN)
+    a["base"] = a.base.fillna(a.groupby(["kind", "tenor"]).ratio.transform("median"))
+    a["rel"] = a.ratio / a.base
+    return a[cols].reset_index(drop=True)
+
+
 def _common(today: pd.DataFrame) -> pd.DataFrame:
     """两家以上都报了的平值报价（保底价除外），带上各家中间价 mid、相对中间价 rel、价位段 seg（按期限从低到高分 SEGMENTS 段）。"""
     a = _atm(today)
@@ -235,6 +270,102 @@ def near_month(today: pd.DataFrame) -> pd.DataFrame:
     return x[cols]
 
 
+# ---------------------------------------------------------------- 期权费异动
+def excess_moves(t: pd.DataFrame, p: pd.DataFrame) -> pd.DataFrame:
+    """一家券商这份和上一份的平值报价：扣掉这家当天整体调价（同类同期限相对变动的中位数 base）后，每只票多涨了多少。
+    列：code, kind, tenor, fee, fee_p, chg, base, ex_abs, ex_rel。这份贴着保底价的不算。"""
+    cols = ["code", "kind", "tenor", "fee", "fee_p", "chg", "base", "ex_abs", "ex_rel"]
+    m = _atm(t)[["code", "kind", "tenor", "fee", "floor"]].merge(_atm(p)[["code", "tenor", "fee"]], on=["code", "tenor"], suffixes=("", "_p"))
+    m = m[~m.floor & (m.fee_p > 0)]
+    if m.empty:
+        return pd.DataFrame(columns=cols)
+    m = m.assign(chg=m.fee / m.fee_p - 1)
+    g = m.groupby(["kind", "tenor"]).chg
+    m["base"] = g.transform("median").where(g.transform("size") >= SIG_BASE_MIN, 0.0)
+    m["ex_abs"] = m.fee - m.fee_p * (1 + m.base)
+    m["ex_rel"] = (1 + m.chg) / (1 + m.base) - 1
+    return m[cols]
+
+
+def day_hits(today: pd.DataFrame, prev: dict[str, pd.DataFrame]) -> dict:
+    """这一天每家券商哪些票的期权费跳升了。
+    hits：code, broker, rank（3 够观察线 / 2 够关注线 / 1 够最低线）, tenor, fee, fee_p, base, ex_abs, ex_rel, uniform, prev_date；
+    quota：code, broker, cap, cap_p（额度变小的）；brokers：每家当天的情况（整体调价、是不是没更新、是不是整体收紧）。"""
+    rows, quota, info = [], [], []
+    for broker, p in prev.items():
+        t = today[today.broker == broker]
+        if t.empty or p.empty:
+            continue
+        pd_date = p.date.iloc[0]
+        m = excess_moves(t, p)
+        same = bool(len(m)) and bool((m.chg.abs() < 1e-12).all()) and set(t.code) == set(p.code)
+        x = m[m.tenor.isin([1, 3])].copy()
+        x["rank"] = 0
+        for rank, (d, r) in ((1, SIG_HIGH), (2, SIG_WATCH), (3, SIG_OBS)):
+            x.loc[(x.ex_abs >= d) & (x.ex_rel >= r), "rank"] = rank
+        hit = x[x["rank"] > 0]
+        rate = hit.code.nunique() / x.code.nunique() if x.code.nunique() >= SIG_BASE_MIN else 0.0
+        base1 = x[(x.tenor == 1) & (x.kind == "stock")].base
+        info.append({"broker": broker, "prev_date": pd_date, "unchanged": same, "systemic": bool(rate >= SIG_SYS), "hit_rate": float(rate),
+                     "base": float(base1.iloc[0]) if len(base1) else None})
+        if rate < SIG_SYS and len(hit):
+            best = hit.sort_values(["rank", "ex_abs"], ascending=False).drop_duplicates("code")
+            span = m[m.code.isin(best.code)].groupby("code").ex_rel.agg(["min", "max", "size"])
+            for r in best.itertuples():
+                sp = span.loc[r.code]
+                rows.append({"code": r.code, "broker": broker, "rank": int(r.rank), "tenor": int(r.tenor), "fee": float(r.fee), "fee_p": float(r.fee_p),
+                             "base": float(r.base), "ex_abs": float(r.ex_abs), "ex_rel": float(r.ex_rel), "prev_date": pd_date,
+                             "uniform": bool(sp["size"] >= 3 and sp["min"] > 0 and sp["min"] >= UNIFORM * sp["max"])})
+        if "cap" in t and t.cap.notna().any() and p.cap.notna().any():
+            c = pd.DataFrame({"cap": t.groupby("code").cap.max(), "cap_p": p.groupby("code").cap.max()}).dropna()
+            for code, r in c[c.cap < c.cap_p].iterrows():
+                quota.append({"code": code, "broker": broker, "cap": float(r.cap), "cap_p": float(r.cap_p), "prev_date": pd_date})
+    return {"hits": rows, "quota": quota, "brokers": info}
+
+
+def day_peaks(day: dict) -> dict[str, float]:
+    """一天里出现过跳升或额度变小的票 → 当天峰值（多涨的百分点）。给后面几天判断“反复出现”用。"""
+    out: dict[str, float] = {}
+    for h in day["hits"]:
+        out[h["code"]] = max(out.get(h["code"], 0.0), h["ex_abs"])
+    for q in day["quota"]:
+        out.setdefault(q["code"], 0.0)
+    return out
+
+
+def grade(day: dict, past: list[dict[str, float]], flags: dict[str, list[dict]] | None = None) -> list[dict]:
+    """把一天的跳升定成三档。past：之前几个报价日（近的在前），每天是 code → 当天峰值。flags：code → 降档原因。"""
+    by: dict[str, dict] = {}
+    for h in day["hits"]:
+        by.setdefault(h["code"], {"hits": [], "quota": []})["hits"].append(h)
+    for q in day["quota"]:
+        by.setdefault(q["code"], {"hits": [], "quota": []})["quota"].append(q)
+    order = ["obs", "watch", "high"]
+    out = []
+    for code, x in by.items():
+        n = [sum(h["rank"] >= k for h in x["hits"]) for k in (1, 2, 3)]
+        nq = len({q["broker"] for q in x["quota"]})
+        peak = max([h["ex_abs"] for h in x["hits"]], default=0.0)
+        raw = ("high" if n[0] >= 3 else "watch" if n[1] >= 2 or (n[0] >= 2 and nq >= 1) or nq >= 2 else "obs" if n[2] >= 1 or nq >= 1 else None)
+        if raw is None:
+            continue
+        earlier = [d[code] for d in past if code in d]
+        if raw == "watch" and earlier and (code in past[0] or peak > max(earlier)):
+            raw = "high"
+        fl = list((flags or {}).get(code) or [])
+        if any(h["uniform"] for h in x["hits"]):
+            fl.append({"key": "uniform", "text": "各期限一起上移，像是这家对它整体重新定价"})
+        level = order[max(0, order.index(raw) - 1)] if fl else raw
+        hits = sorted(x["hits"], key=lambda h: -h["ex_abs"])
+        parts = [f"{h['broker']} {h['tenor']} 个月平值 {h['fee_p'] * 100:.2f}% → {h['fee'] * 100:.2f}%，扣掉这家当天整体调价（{h['base'] * 100:+.1f}%）后多涨 "
+                 f"{h['ex_abs'] * 100:.2f} 个百分点（{h['ex_rel'] * 100:+.0f}%）" for h in hits]
+        parts += [f"{q['broker']} 额度从 {q['cap_p']:g} 万变成 {q['cap']:g} 万" for q in x["quota"]]
+        out.append({"code": code, "level": level, "raw_level": raw, "label": LEVELS[level], "weak": bool(fl) and raw == "obs", "value": peak,
+                    "brokers": hits, "quota": x["quota"], "days": 1 + len(earlier), "flags": fl, "text": "；".join(parts)})
+    out.sort(key=lambda s: (-order.index(s["level"]), s["weak"], -s["value"]))
+    return out
+
+
 def detect(today: pd.DataFrame, prev: dict[str, pd.DataFrame], rv: pd.DataFrame) -> list[dict]:
     """today：这一天所有券商的报价（已标保底价）；prev：券商 → 它上一份报价；rv：实际波动率。"""
     out: list[dict] = []
@@ -246,17 +377,18 @@ def detect(today: pd.DataFrame, prev: dict[str, pd.DataFrame], rv: pd.DataFrame)
                     "value": None if value is None or (isinstance(value, float) and math.isnan(value)) else float(value),
                     "text": text, **detail})
 
-    # 偏贵 / 偏便宜：3 个月优先，没有就 1 个月
-    bp = best_price(today, rv)
-    bp = bp[bp.tenor.isin([3, 1]) & bp.ratio.notna()]
-    if len(bp):
-        bp = bp.sort_values("tenor", ascending=False).drop_duplicates("code")
-        for r in bp.itertuples():
-            words = f"{r.tenor} 个月平值最低 {r.fee * 100:.2f}%（{r.broker}），折合波动率 {r.iv * 100:.0f}%，近 {RV_DAYS[r.tenor]} 天实际波动 {r.rv * 100:.0f}%"
-            if r.ratio <= CHEAP:
-                add(r.code, "cheap", r.ratio, words + f"，只有实际的 {r.ratio:.2f} 倍", tenor=int(r.tenor), broker=r.broker, fee=r.fee, iv=r.iv, rv=r.rv)
-            elif r.ratio >= RICH:
-                add(r.code, "rich", r.ratio, words + f"，是实际的 {r.ratio:.2f} 倍", tenor=int(r.tenor), broker=r.broker, fee=r.fee, iv=r.iv, rv=r.rv)
+    # 偏贵 / 偏便宜：和这家自己平时比，取扣完后最便宜的那家；3 个月优先，没有就 1 个月
+    rp = rel_price(today, rv)
+    if len(rp):
+        rp = rp.loc[rp.groupby(["code", "tenor"]).rel.idxmin()].sort_values("tenor", ascending=False).drop_duplicates("code")
+        for r in rp.itertuples():
+            words = (f"{r.broker} {r.tenor} 个月平值 {r.fee * 100:.2f}%，折合波动率 {r.iv * 100:.0f}%，是近 {RV_DAYS[r.tenor]} 天实际波动（{r.rv * 100:.0f}%）的 {r.ratio:.2f} 倍；"
+                     f"这家一般是 {r.base:.2f} 倍")
+            kw = dict(tenor=int(r.tenor), broker=r.broker, fee=float(r.fee), iv=float(r.iv), rv=float(r.rv), ratio=float(r.ratio), base=float(r.base))
+            if r.rel <= REL_CHEAP:
+                add(r.code, "cheap", r.rel, words + f"，只有平时的 {r.rel:.2f}", **kw)
+            elif r.rel >= REL_RICH:
+                add(r.code, "rich", r.rel, words + f"，是平时的 {r.rel:.2f} 倍", **kw)
 
     # 和同一家券商上一份比
     for broker, p in prev.items():

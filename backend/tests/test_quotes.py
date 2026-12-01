@@ -124,11 +124,12 @@ def test_detect_all_types():
         _q("d2", "甲", "sh600519", 0.08), _q("d2", "乙", "sh600519", 0.12),     # 两家差 1.5 倍
         _q("d2", "甲", "sz000002", 0.10, tenor=1),                     # 比上次 0.07 涨了
         _q("d2", "甲", "sz000003", 0.06, tenor=1),                     # 新报
+        *[_q("d2", "甲", f"sz8{i:05d}", A.bs_call(0.30, 0.25) + i * 1e-5) for i in range(5)],     # 几只正常的：隐含和实际差不多
     ])
     prev = pd.DataFrame([_q("d1", "甲", "sz000002", 0.07, tenor=1), _q("d1", "甲", "sz000004", 0.05, tenor=1)])   # 000004 停报
     today, prev = A.mark_floor(today), A.mark_floor(prev)
     assert today.floor.sum() == A.FLOOR_MIN
-    rv = pd.DataFrame({3: {"sz000001": 0.40, "sh600000": 0.30, "sh600519": 0.30, "sz900000": 0.9}})
+    rv = pd.DataFrame({3: {"sz000001": 0.40, "sh600000": 0.30, "sh600519": 0.30, "sz900000": 0.9, **{f"sz8{i:05d}": 0.30 for i in range(5)}}})
     got = {(a["code"], a["type"]) for a in A.detect(today, {"甲": prev}, rv)}
     assert {("sz000001", "cheap"), ("sh600000", "rich"), ("sh600519", "split"), ("sz000002", "jump_up"),
             ("sz000004", "dropped"), ("sz000003", "new")} <= got
@@ -165,10 +166,11 @@ def test_api_admin_only_upload_mark_and_ask(app):  # noqa: F811
     assert d["date"] == DAYS[3] and d["dates"] == [DAYS[3], DAYS[2]] and {b["broker"] for b in d["brokers"]} == {"甲证券", "国君"}
     types = {(a["code"], a["type"]) for a in d["anomalies"]}
     assert {("sz000001", "jump_up"), ("sh600000", "dropped"), ("sz000001", "split")} <= types
-    assert d["params"]["cheap"] == A.CHEAP and d["counts"]["dropped"] == 1
+    assert d["params"]["cheap"] == A.REL_CHEAP and d["counts"]["dropped"] == 1
 
     card = c.get("/api/quotes/card").json()
-    assert card["brokers"] == 2 and card["flagged"] == 2 and card["stars"][0]["name"] == "甲股份"
+    assert card["brokers"] == 2 and card["flagged"] == 1 and card["stars"][0]["name"] == "甲股份" and card["signals"] == {"high": 0, "watch": 0, "obs": 1}
+    assert [(x["code"], x["level"], x["brokers"][0]["broker"]) for x in d["signals"]] == [("sz000001", "obs", "甲证券")]    # 1 个月 3% → 4%
 
     assert c.post("/api/quotes/marks", json={"date": DAYS[3], "code": "sz000001", "tag": "关注", "note": "分歧大"}).status_code == 200
     assert c.post("/api/quotes/marks", json={"date": DAYS[3], "code": "sz000001", "tag": "能做"}).status_code == 200      # 再标就是改
@@ -189,8 +191,8 @@ def test_api_admin_only_upload_mark_and_ask(app):  # noqa: F811
     c.cookies.clear()
     assert c.post("/api/auth/login", json={"account": "用户", "password": "user1234"}).status_code == 200
     u = c.get("/api/quotes").json()
-    assert u["date"] == DAYS[3] and len(u["anomalies"]) == len(d["anomalies"]) and u["marks"] == []
-    assert not {"rv_asof", "data_end"} & set(u) and "uploaded_by" not in u["brokers"][0] and u["params"]["cheap"] == A.CHEAP
+    assert u["date"] == DAYS[3] and len(u["anomalies"]) == len(d["anomalies"]) and u["marks"] == [] and u["signals"] == d["signals"]
+    assert not {"rv_asof", "data_end"} & set(u) and "uploaded_by" not in u["brokers"][0] and u["params"]["cheap"] == A.REL_CHEAP
     assert c.get("/api/quotes/stock/sz000001").json()["marks"] == [] and c.get("/api/quotes/ask/sz000001").json()["quotes"]["date"] == DAYS[3]
     assert c.post("/api/quotes/marks", json={"date": DAYS[3], "code": "sz000001", "tag": "不碰"}).status_code == 200
     assert [m["tag"] for m in c.get("/api/quotes").json()["marks"]] == ["不碰"] and c.get("/api/quotes/card").json()["marked"] == 1

@@ -9,7 +9,7 @@ from sixiang.quotes import analysis as A
 
 from .conftest import login_as_admin
 from .test_picks import DAYS, app  # noqa: F401  复用同一份小行情
-from .test_quotes import long_book
+from .test_quotes import _q, long_book
 
 
 def q(date, broker, code, fee, tenor=3, strike=100, kind="stock"):
@@ -171,3 +171,63 @@ def test_api_rename_events_and_compare(app, monkeypatch):  # noqa: F811
     v3 = next(v for v in s["vols"] if v["tenor"] == 3)
     assert (v3["best_broker"], v3["next_broker"], v3["next_fee"]) == ("国君", "华泰", 0.062)
     assert c.get("/api/quotes/jobs").json()["events"]["ok"] is True
+
+
+# ---------------------------------------------------------------- 期权费异动三档
+def _book(date, broker, fees: dict[str, float], tenor=1, cap=None):
+    return [{"date": date, "broker": broker, "code": c, "name": c, "kind": "stock", "strike": 100, "tenor": tenor, "fee": f, "cap": cap} for c, f in fees.items()]
+
+
+def _signal_day():
+    base = {f"sz{i:06d}": 0.04 + i * 0.0005 for i in range(1, 41)}            # 40 只票，价格各不相同（没有保底价）
+    a, b, c = "sz000001", "sz000002", "sz000003"
+    up = lambda fees, **more: {k: round(v * 1.02, 6) for k, v in fees.items()} | more   # noqa: E731  这家整体涨 2%
+    today = (_book("d2", "甲", up(base, **{a: base[a] + 0.016, b: base[b] + 0.010, c: base[c] + 0.008}))
+             + _book("d2", "乙", base | {b: base[b] + 0.009, c: base[c] + 0.007})
+             + _book("d2", "丙", base | {c: base[c] + 0.007})
+             + _book("d2", "丁", base))                                                   # 和上一份完全一样
+    prev = {x: A.mark_floor(pd.DataFrame(_book("d1", x, base))) for x in "甲乙丙丁"}
+    return A.mark_floor(pd.DataFrame(today)), prev, (a, b, c)
+
+
+def test_signal_tiers_subtract_broker_move_and_grade():
+    today, prev, (a, b, c) = _signal_day()
+    day = A.day_hits(today, prev)
+    info = {x["broker"]: x for x in day["brokers"]}
+    assert info["甲"]["base"] == pytest.approx(0.02, abs=1e-4) and not info["甲"]["unchanged"] and not info["甲"]["systemic"]
+    assert info["丁"]["unchanged"] and not info["乙"]["unchanged"]
+    assert not [h for h in day["hits"] if h["code"] not in (a, b, c)]              # 整体涨的 2% 被扣掉了，别的票不算
+    got = {s["code"]: s for s in A.grade(day, [])}
+    assert (got[a]["level"], got[b]["level"], got[c]["level"]) == ("obs", "watch", "high")       # 一家 / 两家 / 三家
+    assert len(got[c]["brokers"]) == 3 and "扣掉这家当天整体调价" in got[a]["text"]
+    # 降档：有原因的降一档，观察不排除、只标弱
+    flags = {b: [{"key": "spot", "text": "x"}], a: [{"key": "vol_state", "text": "y"}]}
+    low = {s["code"]: s for s in A.grade(day, [], flags)}
+    assert (low[b]["level"], low[b]["raw_level"]) == ("obs", "watch") and low[a]["level"] == "obs" and low[a]["weak"] and not low[b]["weak"]
+    # 反复出现：已经到关注、前一个报价日也出现过 → 高置信
+    again = {s["code"]: s for s in A.grade(day, [{b: 0.004}])}
+    assert again[b]["level"] == "high" and again[b]["days"] == 2 and again[a]["level"] == "obs"
+
+
+def test_signal_systemic_broker_and_quota():
+    base = {f"sz{i:06d}": 0.04 + i * 0.0005 for i in range(1, 41)}
+    jump = base | {k: v + 0.02 for k, v in list(base.items())[:5]}                # 40 只里 5 只大涨：整体收紧，不逐只定级
+    today = A.mark_floor(pd.DataFrame(_book("d2", "甲", jump, cap=500) + _book("d2", "乙", base, cap=500)))
+    today.loc[(today.broker == "乙") & (today.code == "sz000009"), "cap"] = 0     # 乙把一只票的额度降到 0
+    prev = {x: A.mark_floor(pd.DataFrame(_book("d1", x, base, cap=500))) for x in "甲乙"}
+    day = A.day_hits(today, prev)
+    assert {x["broker"]: x["systemic"] for x in day["brokers"]} == {"甲": True, "乙": False}
+    assert day["hits"] == [] and [(q["code"], q["cap"], q["cap_p"]) for q in day["quota"]] == [("sz000009", 0.0, 500.0)]
+    s = A.grade(day, [])
+    assert [(x["code"], x["level"]) for x in s] == [("sz000009", "obs")] and "额度从 500 万变成 0 万" in s[0]["text"]
+
+
+def test_cheap_rich_relative_to_brokers_own_level():
+    rows = [_q("d2", "甲", f"sz1{i:05d}", A.bs_call(0.45, 0.25) + i * 1e-5) for i in range(A.REL_MIN)]      # 甲整体报得贵：1.5 倍
+    rows += [_q("d2", "甲", "sz000001", A.bs_call(0.30, 0.25)), _q("d2", "甲", "sz000002", A.bs_call(0.63, 0.25))]
+    today = A.mark_floor(pd.DataFrame(rows))
+    rv = pd.DataFrame({3: {r["code"]: 0.30 for r in rows}})
+    got = {a["code"]: a for a in A.detect(today, {}, rv) if a["type"] in ("cheap", "rich")}
+    assert set(got) == {"sz000001", "sz000002"}                                  # 1.5 倍在甲是正常水平，不算贵
+    assert got["sz000001"]["type"] == "cheap" and got["sz000001"]["value"] == pytest.approx(1.0 / 1.5, abs=0.01)
+    assert got["sz000002"]["type"] == "rich" and got["sz000002"]["base"] == pytest.approx(1.5, abs=0.01)

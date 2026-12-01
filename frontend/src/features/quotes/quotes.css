@@ -156,3 +156,25 @@
 .qt-card-alert { margin: -2px 0 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--accent-softer); color: var(--accent-ink); font-size: 13px; line-height: 1.5; }
 .qt-chart { height: 260px; }
 @media (max-width: 860px) { .qt-head { flex-direction: column; align-items: flex-start; } .qt-why div { grid-template-columns: 1fr; } }
+
+/* 期权费异动：三档 */
+.qt-t-high { background: var(--ink) !important; color: var(--on-night) !important; }
+.qt-t-watch { background: var(--accent-soft) !important; color: var(--accent-ink) !important; }
+.qt-t-obs { background: var(--bg-deep) !important; color: var(--ink-2) !important; }
+.qt-sig-intro p { margin: 0; font-size: 14px; line-height: 1.75; color: var(--ink-2); max-width: 860px; }
+.qt-sig-intro p + p { margin-top: 8px; }
+.qt-sig-intro b { color: var(--ink); }
+.qt-list .card-title .qt-tag { margin-right: 10px; font-size: 13px; padding: 2px 12px; }
+.qt-sig-why { max-width: 660px; }
+.qt-sig-move { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; font-size: 13.5px; color: var(--ink-2); }
+.qt-sig-move + .qt-sig-move { margin-top: 6px; }
+.qt-sig-move > b { min-width: 96px; color: var(--ink); font-weight: 600; }
+.qt-sig-ex b { color: var(--ink); font-weight: 600; }
+.qt-sig-days { margin-top: 8px; color: var(--accent-ink); }
+.qt-sig-flags { list-style: none; margin: 10px 0 0; padding: 8px 12px; border-radius: var(--r-sm); background: var(--bg); color: var(--ink-2); line-height: 1.7; }
+.qt-weak .qt-name b, .qt-weak .qt-sig-move { color: var(--muted); }
+.qt-sig-foot { margin: 0; text-align: center; }
+.qt-other-lead { margin: 0 0 14px; }
+.qt-stale { font-style: normal; margin-left: 6px; font-size: 12px; color: var(--muted); }
+.qt-list .card-title { justify-content: flex-start; gap: 0; }
+.qt-list .card-title > .muted { margin-left: 14px; }

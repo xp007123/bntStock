@@ -54,9 +54,9 @@ class EtfStore:
         """code, date（字符串）, close（复权后）：算实际波动和回看涨跌用。"""
         df = self.frame()
         if df.empty:
-            return pd.DataFrame(columns=["code", "date", "close"])
+            return pd.DataFrame(columns=["code", "date", "close", "volume"])
         d = df[df.code.isin(codes) & (df.date >= dt.date.fromisoformat(since))]
-        return pd.DataFrame({"code": d.code, "date": d.date.astype(str), "close": d.close * d.adj_factor}).reset_index(drop=True)
+        return pd.DataFrame({"code": d.code, "date": d.date.astype(str), "close": d.close * d.adj_factor, "volume": d.volume}).reset_index(drop=True)
 
     def engine_frame(self, code: str) -> StockFrame:
         """给收益分布引擎（问期权）用，格式和个股一样。"""

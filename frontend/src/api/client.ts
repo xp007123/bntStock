@@ -579,11 +579,26 @@ export type QuoteAnomaly = {
   /** 报价日收盘到现在最新收盘，这只票涨了多少 */
   since: { from: string; to: string; days: number; ret: number } | null
 }
+export type QuoteLevel = 'high' | 'watch' | 'obs'
+/** 期权费异动：同一家券商和它上一份比，扣掉这家当天的整体调价后，这只票被单独涨了多少。 */
+export type QuoteSignal = {
+  code: string; name: string | null; kind: 'stock' | 'etf' | null
+  /** level 是降档以后的档；raw_level 是降档前的；weak = 本来就是观察、又有要打折扣的原因 */
+  level: QuoteLevel; raw_level: QuoteLevel; label: string; weak: boolean; value: number; days: number; text: string
+  brokers: { broker: string; rank: number; tenor: number; fee: number; fee_p: number; base: number; ex_abs: number; ex_rel: number; prev_date: string; uniform: boolean }[]
+  quota: { broker: string; cap: number; cap_p: number; prev_date: string }[]
+  flags: { key: 'vol_state' | 'spot' | 'event' | 'sector' | 'uniform'; text: string }[]
+  since: { from: string; to: string; days: number; ret: number } | null
+}
 export type QuoteMark = { date: string; code: string; user_id: number; username: string; tag: QuoteMarkTag; note: string | null; created_at: string }
 export type QuoteMarkTag = '关注' | '能做' | '不碰'
 export const QUOTE_MARK_TAGS: QuoteMarkTag[] = ['关注', '能做', '不碰']
-export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at?: string; uploaded_by?: string | null; prev_date: string | null }
+export type QuoteBroker = { broker: string; source: 'excel' | 'feishu'; count: number; codes: number; uploaded_at?: string; uploaded_by?: string | null; prev_date: string | null
+  /** unchanged：和上一份一模一样（多半没更新）；systemic：当天给很多票都涨了价，不逐只定级；base：个股 1 个月平值整体变了多少 */
+  unchanged?: boolean; systemic?: boolean; base?: number | null }
 export type QuoteParams = {
+  sig_obs: [number, number]; sig_watch: [number, number]; sig_high: [number, number]; sig_days: number; sig_sys: number
+  rv_state: [number, number]; spot_ret: number; spot_vol: number
   cheap: number; rich: number; jump_rel: number; jump_abs: number; split_ratio: number; split_abs: number; floor_min: number
   level_min: number; segments: number; tier_min: number; near_ratio: number; odd_abs: number; sector_min: number; sector_rate: number; sector_times: number
 }
@@ -602,8 +617,10 @@ export type QuoteSectorMoves = {
 export type QuoteUnlock = { code: string; name: string | null; event_date: string; value: number | null; text: string | null; near: number | null; ratio: number | null }
 export type QuoteDay = {
   date: string | null; dates: string[]; brokers: QuoteBroker[]; codes?: number; stocks?: number; etfs?: number; floor_rows?: number
+  signals: QuoteSignal[]; signal_counts: Record<QuoteLevel, number>; levels: Record<QuoteLevel, string>
   anomalies: QuoteAnomaly[]; counts: Partial<Record<QuoteAnomalyType, number>>; marks: QuoteMark[]
   stats?: {
+    since_by_level: { level: QuoteLevel; label: string; n: number; mean: number; up: number }[]
     ratio_hist: { lo: number; n: number }[]; median_ratio: number | null
     level: { date: string; broker: string; m1: number | null; m3: number | null }[]
     since_by_type: { type: QuoteAnomalyType; label: string; n: number; mean: number; up: number }[]
@@ -616,8 +633,10 @@ export type QuoteDay = {
 }
 export type QuoteCard = {
   date: string | null; brokers: number; codes: number; flagged: number; marked: number; median_ratio?: number | null; sector_alerts?: string[]
+  /** flagged = 有期权费异动的票数；signals 是三档各几只 */
+  signals: Record<QuoteLevel, number>
   counts: Partial<Record<QuoteAnomalyType, number>>
-  stars: { code: string; name: string; label: string; type: QuoteAnomalyType; value: number | null }[]
+  stars: { code: string; name: string; label: string; type: QuoteLevel; value: number | null }[]
 }
 export type QuoteStock = {
   code: string; name: string | null; kind: 'stock' | 'etf' | null; date: string | null
@@ -625,7 +644,7 @@ export type QuoteStock = {
   vols: { tenor: number; rv: number | null; best_fee: number | null; best_broker: string | null; next_fee: number | null; next_broker: string | null; iv: number | null; ratio: number | null }[]
   unlocks?: { event_date: string; value: number | null; text: string | null }[]
   history: { date: string; broker: string; tenor: number; fee: number }[]
-  anomalies: QuoteAnomaly[]; marks: QuoteMark[]
+  signals: QuoteSignal[]; anomalies: QuoteAnomaly[]; marks: QuoteMark[]
 }
 export type QuoteJobStatus = {
   feishu: { broker: string; url: string; sheet: string; running?: boolean; ok?: boolean; message?: string; at?: string; date?: string; count?: number; skipped?: boolean }[]
