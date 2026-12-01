@@ -403,6 +403,7 @@ export type WatchExposure = {
   ready: boolean; watch_count: number; n: number; min: number
   items?: { code: string; name: string; sector: string | null; shares: ExposureShares; beta: number; small: number }[]
   sectors?: { name: string; n: number; stocks: string[] }[]
+  crowded?: { sector: string; n: number; level: 'hot' | 'warm'; pos: number; share: number }[]
   corr?: number | null; base_corr?: number | null; calm?: number | null
   beta?: number; small?: number; style?: string; level?: 'same' | 'close' | 'spread' | null; summary?: string
 }

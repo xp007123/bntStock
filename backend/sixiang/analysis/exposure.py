@@ -20,6 +20,8 @@ MIN_DAYS = 150
 MIN_SECTOR = 5          # 行业里除了它自己至少还要有这么多只，否则不拆行业
 LIMIT = 0.31            # 单日涨跌超过这个幅度的（新股上市首日等）不参与计算
 PARTS = ("market", "small", "industry", "own")
+EXTERNAL = {"AU": "黄金", "CU": "铜", "SC": "原油"}     # 只看这三样：离线验证里只有它们在个股上有稳定关系
+EXT_NOW, EXT_BEFORE = 0.3, 0.2                          # 近一年相关要到 0.3，再往前一年同方向且到 0.2，才显示
 
 
 @dataclass(frozen=True)
@@ -32,9 +34,15 @@ class Factors:
     market: pd.Series
     small: pd.Series
     base_corr: float | None     # 全市场随便两只票，同涨同跌的程度（对照用）
+    cross: pd.DataFrame | None = None   # 日期 × 外部变量（黄金、铜、原油）：当日涨跌
+
+    @property
+    def recent(self) -> pd.DatetimeIndex:
+        """算四块用的窗口：最近 WINDOW 个交易日。更早的那一段只用来核对外部变量的关系稳不稳。"""
+        return self.returns.index[-WINDOW:]
 
 
-def build(frame: pd.DataFrame, version: str = "") -> Factors:
+def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = None) -> Factors:
     """frame 列：code, date, r, w, sector, name。"""
     f = frame[(frame.r.abs() <= LIMIT) & (frame.w > 0)]
     R = f.pivot(index="date", columns="code", values="r").sort_index()
@@ -44,14 +52,17 @@ def build(frame: pd.DataFrame, version: str = "") -> Factors:
     last = frame.sort_values("date").groupby("code")
     sector = {k: v for k, v in last.sector.last().items() if isinstance(v, str) and v}
     names = last.name.last().to_dict()
-    full = R.columns[R.notna().sum() >= MIN_DAYS]
+    tail = R.tail(WINDOW)
+    full = tail.columns[tail.notna().sum() >= MIN_DAYS]
     base = None
     if len(full) >= 30:
         pick = np.random.default_rng(7).choice(len(full), size=min(300, len(full)), replace=False)
-        c = R[full[np.sort(pick)]].corr(min_periods=MIN_DAYS).values
+        c = tail[full[np.sort(pick)]].corr(min_periods=MIN_DAYS).values
         vals = c[np.triu_indices_from(c, k=1)]
         base = float(np.nanmean(vals)) if np.isfinite(vals).any() else None
-    return Factors(version, R, W, sector, names, market, small, base)
+    if cross is not None:
+        cross = cross.reindex(R.index.union(cross.index)).sort_index().ffill().pct_change().reindex(R.index)
+    return Factors(version, R, W, sector, names, market, small, base, cross)
 
 
 _lock = threading.Lock()
@@ -66,7 +77,7 @@ def factors(store) -> Factors:
     with _lock:
         if _cached is not None and _cached.version == version:
             return _cached
-        days = snap.calendar[-(WINDOW + 1):]
+        days = snap.calendar[-(2 * WINDOW + 1):]
         frame = cur.execute("""
             WITH x AS (SELECT code, date, close / prev_close - 1 AS r, name, sector_l1, prev_close, volume,
                               lag(float_mcap) OVER (PARTITION BY code ORDER BY date) AS w
@@ -76,7 +87,11 @@ def factors(store) -> Factors:
             WHERE x.date > ? AND x.prev_close > 0 AND x.volume > 0 AND x.w IS NOT NULL""",
                             [(days[0] - pd.Timedelta(days=20)).date(), days[0].date()]).df()
         frame["date"] = pd.to_datetime(frame["date"])
-        _cached = build(frame, version)
+        cross = None
+        if (snap.path / "cross.parquet").exists():
+            x = pd.read_parquet(snap.path / "cross.parquet")
+            cross = x.set_index(pd.to_datetime(x["date"]))[[c for c in EXTERNAL if c in x.columns]]
+        _cached = build(frame, version, cross)
         return _cached
 
 
@@ -90,19 +105,21 @@ def decompose(f: Factors, code: str) -> dict | None:
     """一只票的四块。数据不够返回 None。"""
     if code not in f.returns.columns:
         return None
-    y = f.returns[code]
-    ok = y.notna() & f.market.notna() & f.small.notna()
+    idx = f.recent
+    y = f.returns.loc[idx, code]
+    ok = y.notna() & f.market[idx].notna() & f.small[idx].notna()
     sector = f.sector.get(code)
     ind = None
     if sector:
         peers = [c for c, s in f.sector.items() if s == sector and c != code and c in f.returns.columns]
         if len(peers) >= MIN_SECTOR:
             r, w = f.returns[peers], f.weights[peers].where(f.returns[peers].notna())
-            ind = (r * w).sum(axis=1) / w.sum(axis=1)
+            ind_all = (r * w).sum(axis=1) / w.sum(axis=1)
+            ind = ind_all[idx]
             ok &= ind.notna()
     if int(ok.sum()) < MIN_DAYS:
         return None
-    yv, m, s = y[ok].values, f.market[ok].values, f.small[ok].values
+    yv, m, s = y[ok].values, f.market[idx][ok].values, f.small[idx][ok].values
     total = float(yv.var())
     if total <= 0:
         return None
@@ -118,7 +135,30 @@ def decompose(f: Factors, code: str) -> dict | None:
     scale = sum(shares.values())
     shares = {k: v / scale for k, v in shares.items()}
     return {"code": code, "name": f.names.get(code, code), "sector": sector if ind is not None else None, "days": int(ok.sum()),
-            "shares": shares, "beta": float(b1[1]), "small": float(b2[2])}
+            "shares": shares, "beta": float(b1[1]), "small": float(b2[2]), "external": external(f, code)}
+
+
+def external(f: Factors, code: str) -> dict | None:
+    """它是不是还明显跟着黄金 / 铜 / 原油走：去掉大盘和小盘情绪之后看相关，近一年够强、再往前一年同方向才算。"""
+    if f.cross is None or len(f.returns) < WINDOW + MIN_DAYS:
+        return None
+    y = f.returns[code]
+    best = None
+    for key, name in EXTERNAL.items():
+        if key not in f.cross:
+            continue
+        x = f.cross[key]
+        got = []
+        for idx in (f.recent, f.returns.index[:-WINDOW]):
+            ok = y[idx].notna() & x[idx].notna() & f.market[idx].notna() & f.small[idx].notna()
+            if int(ok.sum()) < MIN_DAYS * 0.8:
+                break
+            e, _ = _resid(y[idx][ok].values, np.column_stack([f.market[idx][ok].values, f.small[idx][ok].values]))
+            got.append(float(np.corrcoef(e, x[idx][ok].values)[0, 1]))
+        if len(got) == 2 and abs(got[0]) >= EXT_NOW and abs(got[1]) >= EXT_BEFORE and got[0] * got[1] > 0:
+            if best is None or abs(got[0]) > abs(best["corr"]):
+                best = {"key": key, "name": name, "corr": got[0], "before": got[1]}
+    return best
 
 
 # ---------------------------------------------------------------- 大白话（规则生成，不经过模型）
@@ -155,7 +195,9 @@ def summary(d: dict) -> str:
         head = f"它的涨跌{_tenths(sh['own'])}是它自己的事，大盘、小盘股情绪和行业加起来只解释得了{_tenths(1 - sh['own'])}"
     else:
         head = f"它的涨跌里{_tenths(sh[lead])}{what}"
-    return f"{head}；{beta_text(d['beta'])}。"
+    ext = d.get("external")
+    more = "" if not ext else f"；还明显跟着{ext['name']}走" if ext["corr"] > 0 else f"；还明显和{ext['name']}反着走"
+    return f"{head}；{beta_text(d['beta'])}{more}。"
 
 
 def stock(store, code: str) -> dict | None:
@@ -177,7 +219,7 @@ def group(store, codes: list[str]) -> dict:
     out = {"ready": False, "watch_count": len(set(codes)), "n": len(items), "min": MIN_GROUP}
     if len(items) < MIN_GROUP:
         return out
-    R = f.returns[[d["code"] for d in items]]
+    R = f.returns.loc[f.recent, [d["code"] for d in items]]
     c = R.corr(min_periods=MIN_DAYS // 2).values
     pair = c[np.triu_indices_from(c, k=1)]
     corr = float(np.nanmean(pair)) if np.isfinite(pair).any() else None
@@ -200,7 +242,19 @@ def group(store, codes: list[str]) -> dict:
     parts.append({"same": "它们大多同涨同跌，其实更像同一个赌注", "close": "它们同涨同跌的时候不少，分散得不算开",
                   "spread": "它们各走各的时候比较多，算是分散开了", None: "同涨同跌的程度这次没算出来"}[level])
     parts.append(f"合在一起{beta_text(beta, '它们')}，偏{style_text(small)}")
-    out |= {"ready": True, "items": [{k: d[k] for k in ("code", "name", "sector", "shares", "beta", "small")} for d in items],
+    from . import crowd
+    try:
+        crowded = crowd.load(store) if store is not None else None
+    except Exception:      # noqa: BLE001 —— 拥挤度算不出来不影响这张卡
+        crowded = None
+    hot = []
+    for k, v in ranked:
+        if crowded is not None and k in crowded.index and crowded.level[k] in ("hot", "warm"):
+            hot.append({"sector": k, "n": len(v), "level": crowded.level[k], "pos": float(crowded.pos[k]), "share": float(crowded.share[k])})
+    if any(h["level"] == "hot" for h in hot):
+        h = next(x for x in hot if x["level"] == "hot")
+        parts.append(f"其中 {h['n']} 只在{h['sector']}，这个行业现在很挤")
+    out |= {"ready": True, "crowded": hot, "items": [{k: d[k] for k in ("code", "name", "sector", "shares", "beta", "small", "external")} for d in items],
             "sectors": [{"name": k, "n": len(v), "stocks": v} for k, v in ranked], "corr": corr, "base_corr": f.base_corr, "calm": calm,
             "beta": beta, "small": small, "style": style_text(small), "level": level, "summary": "；".join(parts) + "。"}
     return out

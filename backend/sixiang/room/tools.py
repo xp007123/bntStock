@@ -350,11 +350,21 @@ def stock_exposure(ctx: ToolContext, code: str) -> ToolResult:
     if not d:
         return ToolResult(False, "这只股票上市不久或停牌太多，最近一年的交易日不够，算不了它跟着什么走。")
     sh = d["shares"]
+    crowd_card, crowd_text = None, ""
+    if d["sector"]:
+        from ..analysis import crowd
+        try:
+            crowd_card = crowd.sector(ctx.store, d["sector"])
+        except Exception:      # noqa: BLE001 —— 拥挤度算不出来不影响这张卡
+            crowd_card = None
+        if crowd_card:
+            crowd_text = crowd.text(crowd_card)
     text = (f"{d['name']} 最近一年（{d['days']} 个交易日）每天的涨跌里：跟着大盘的占 {P(sh['market'])}，跟着小盘股情绪的占 {P(sh['small'])}，"
             + (f"跟着{d['sector']}行业的占 {P(sh['industry'])}，" if d["sector"] else "")
-            + f"它自己的事占 {P(sh['own'])}。{d['summary']}它偏{d['style']}。这只是过去一年的样子，不代表以后。")
+            + f"它自己的事占 {P(sh['own'])}。{d['summary']}它偏{d['style']}。{crowd_text}这只是过去一年的样子，不代表以后。")
     return ToolResult(True, text, {"type": "exposure", "code": c, "name": d["name"], "sector": d["sector"], "days": d["days"], "shares": sh,
-                                   "beta": d["beta"], "small": d["small"], "lead": d["lead"], "style": d["style"], "summary": d["summary"]})
+                                   "beta": d["beta"], "small": d["small"], "lead": d["lead"], "style": d["style"], "summary": d["summary"],
+                                   "external": d.get("external"), "crowd": crowd_card})
 
 
 # ---------------------------------------------------------------- 来自 MCP 数据服务的（日线里没有的）
@@ -641,15 +651,20 @@ def market_mood(ctx: ToolContext) -> ToolResult:
 @tool("market_breadth", "查最近一个收盘日全市场的涨跌家数：多少只涨、多少只跌、多少只涨停跌停、涨幅居中的那只涨了多少。聊赚钱效应、市场冷热的时候用。", {}, [])
 def market_breadth(ctx: ToolContext) -> ToolResult:
     snap, cur = ctx.store._current()
-    df = cur.execute("""SELECT code, name, close / prev_close - 1 AS pct FROM daily
-                        WHERE CAST(date AS VARCHAR) = ? AND prev_close > 0 AND code NOT LIKE 'bj%'""", [snap.data_end]).df()
+    import pandas as pd
+
+    from ..analysis import mood
+    df = cur.execute("""SELECT d.code, d.name, d.date, d.high, d.close, d.prev_close, d.amount, s.first_date, d.close / d.prev_close - 1 AS pct
+                        FROM daily d JOIN securities s ON s.code = d.code
+                        WHERE CAST(d.date AS VARCHAR) = ? AND d.prev_close > 0 AND d.volume > 0 AND d.code NOT LIKE 'bj%'""", [snap.data_end]).df()
     if df.empty:
         return ToolResult(False, "最近一个收盘日的行情还没有。")
-    lim = [_limit_ratio(c, n) - 1 for c, n in zip(df.code, df.name)]
-    up_lim = int(sum(p >= l - 0.003 for p, l in zip(df.pct, lim)))
-    down_lim = int(sum(p <= -l + 0.003 for p, l in zip(df.pct, lim)))
+    # 涨停、跌停和“今天的情绪”用同一个认法：不含 ST 和上市不满一个半月的新股，按涨停价认
+    df["date"] = pd.to_datetime(df["date"]); df["first_date"] = pd.to_datetime(df["first_date"])
+    flag = mood.prepare(df.assign(sector=None))
+    up_lim, down_lim = int((flag.zt & flag.ok).sum()), int((flag.fall & flag.ok).sum())
     up, down, n = int((df.pct > 0).sum()), int((df.pct < 0).sum()), int(len(df))
     med = float(df.pct.median())
-    text = (f"{snap.data_end} 全市场 {n} 只股票（不含北交所）：{up} 只上涨、{down} 只下跌，涨停 {up_lim} 只、跌停 {down_lim} 只，涨幅居中的那只是 {S(med)}。"
+    text = (f"{snap.data_end} 全市场 {n} 只股票（不含北交所）：{up} 只上涨、{down} 只下跌，涨停 {up_lim} 只、跌停 {down_lim} 只（不算 ST 和新股），涨幅居中的那只是 {S(med)}。"
             + ("上涨的不到三成，亏钱效应明显。" if up / n < 0.3 else "上涨的超过七成，赚钱效应明显。" if up / n > 0.7 else ""))
     return ToolResult(True, text, {"type": "breadth", "date": snap.data_end, "n": n, "up": up, "down": down, "limit_up": up_lim, "limit_down": down_lim, "median": med})

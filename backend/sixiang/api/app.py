@@ -12,6 +12,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
+from ..analysis import warm
 from ..config import Settings, load_settings
 from ..auth.db import make_engine
 from ..auth.deps import current_user
@@ -74,11 +75,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def lifespan(_app: FastAPI):
         if scheduler:
             scheduler.start()
+            warm.start(market_store)                 # 只在开了每日同步的环境（线上）预热
         for job in pick_schedules:
             job.start()
         yield
         if scheduler:
             scheduler.stop()
+            warm.stop()
         for job in pick_schedules:
             job.stop()
         jobs.shutdown()

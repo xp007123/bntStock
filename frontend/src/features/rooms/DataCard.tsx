@@ -5,6 +5,7 @@ import ExposureBar from '../../components/ExposureBar'
 import { horizonText } from '../ask/horizons'
 import { Gauge } from '../market/MoodCard'
 
+const CROWD = { hot: '很挤', warm: '偏挤', cold: '很冷清' }
 const pct = (v: number | null | undefined) => (v == null ? '—' : `${Math.round(v * 100)}%`)
 
 /** 概率条：橙色是“相似的时候”，竖线是平时。和自选卡同一种画法。 */
@@ -147,6 +148,11 @@ export default function DataCard({ card }: { card: RoomCard }) {
         <span className="data-title">{c.name} · 它吃哪碗饭</span>
         <span className="data-say">{c.summary}</span>
         <ExposureBar shares={c.shares} sector={c.sector} />
+        {c.external && <span className="data-foot">还明显{c.external.corr > 0 ? `跟着${c.external.name}走` : `和${c.external.name}反着走`}：去掉大盘的影响后，近一年和再往前一年都是这样</span>}
+        {c.crowd && c.crowd.level !== 'normal' && (
+          <span className="data-foot">{c.crowd.sector}行业现在<b>{CROWD[c.crowd.level as keyof typeof CROWD]}</b>：成交占全市场 {(c.crowd.share * 100).toFixed(1)}%，比过去三年 {pct(c.crowd.pos)} 的日子高
+            {c.crowd.level === 'hot' && '。历史上挤到这个程度之后的两三个月，行业多半跑不赢其他行业；不等于马上要跌'}</span>
+        )}
         <span className="data-foot">偏{c.style} · 按最近一年每天的涨跌算，说的是过去，不是预测</span>
       </div>
     )
@@ -337,7 +343,7 @@ export default function DataCard({ card }: { card: RoomCard }) {
           <span>涨停 <b className="num">{c.limit_up}</b></span>
           <span>跌停 <b className="num">{c.limit_down}</b></span>
         </div>
-        <span className="data-foot">涨幅居中的那只 <em className={`num ${trendClass(c.median)}`}>{fmtPct(c.median, 1)}</em> · 共 {c.n} 只，不含北交所</span>
+        <span className="data-foot">涨幅居中的那只 <em className={`num ${trendClass(c.median)}`}>{fmtPct(c.median, 1)}</em> · 共 {c.n} 只，不含北交所；涨停跌停不算 ST 和新股</span>
       </div>
     )
   }

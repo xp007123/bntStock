@@ -48,6 +48,10 @@ export default function ExposureCard() {
           <span>{sectors.length > 3 ? `还有 ${sectors.length - 3} 个行业` : `共 ${sectors.length} 个行业`}</span>
         </div>
       </div>
+      {(d.crowded ?? []).length > 0 && (
+        <p className="watch-exp-crowd">挤不挤：{d.crowded!.map(c => `${c.sector}（你有 ${c.n} 只）现在${c.level === 'hot' ? '很挤' : '偏挤'}，成交占全市场 ${(c.share * 100).toFixed(1)}%，比过去三年 ${pct(c.pos)} 的日子高`).join('；')}。
+          {d.crowded!.some(c => c.level === 'hot') && '历史上行业挤到“很挤”之后的两三个月，多半跑不赢其他行业；不等于马上要跌。'}</p>
+      )}
       <ul className="watch-exp-list">
         {items.map(i => (
           <li key={i.code}>
