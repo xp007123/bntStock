@@ -40,7 +40,8 @@ def load(store) -> pd.DataFrame:
     global _cached
     snap, cur = store._current()
     with _lock:
-        if _cached is not None and _cached[0] == snap.market_version:
+        key = f"{store.market_dir}|{snap.market_version}"
+        if _cached is not None and _cached[0] == key:
             return _cached[1]
         start = snap.calendar[-(LOOKBACK + SMOOTH + 5):][0].date()
         df = cur.execute("""SELECT d.date, coalesce(d.sector_l1, s.sector_l1) AS sector, sum(d.amount) AS amount
@@ -48,7 +49,7 @@ def load(store) -> pd.DataFrame:
                             WHERE d.date >= ? AND d.volume > 0 GROUP BY 1, 2""", [start]).df()
         df = df.dropna(subset=["sector"])
         out = table(df.pivot(index="date", columns="sector", values="amount").sort_index()) if len(df) else pd.DataFrame(columns=["share", "pos", "level"])
-        _cached = (snap.market_version, out)
+        _cached = (key, out)
         return out
 
 

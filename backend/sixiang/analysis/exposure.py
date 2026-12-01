@@ -42,16 +42,20 @@ class Factors:
         return self.returns.index[-WINDOW:]
 
 
-def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = None) -> Factors:
-    """frame 列：code, date, r, w, sector, name。"""
+def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = None, meta: pd.DataFrame | None = None) -> Factors:
+    """frame 列：code, date, r, w（小表可以再带 sector, name）。全市场时行业和名称另给 meta（code, name, sector），免得每行都带着字符串。"""
     f = frame[(frame.r.abs() <= LIMIT) & (frame.w > 0)]
     R = f.pivot(index="date", columns="code", values="r").sort_index()
     W = f.pivot(index="date", columns="code", values="w").reindex_like(R)
+    R.columns = R.columns.astype(str); W.columns = W.columns.astype(str)
+    R = R.loc[:, R.notna().any()]; W = W[R.columns]
     market = (R * W).sum(axis=1) / W.where(R.notna()).sum(axis=1)
     small = R.mean(axis=1) - market
-    last = frame.sort_values("date").groupby("code")
-    sector = {k: v for k, v in last.sector.last().items() if isinstance(v, str) and v}
-    names = last.name.last().to_dict()
+    if meta is None:
+        last = frame.sort_values("date").groupby("code")
+        meta = pd.DataFrame({"code": last.sector.last().index, "sector": last.sector.last().values, "name": last.name.last().values})
+    sector = {k: v for k, v in zip(meta.code, meta.sector) if isinstance(v, str) and v}
+    names = dict(zip(meta.code, meta.name))
     tail = R.tail(WINDOW)
     full = tail.columns[tail.notna().sum() >= MIN_DAYS]
     base = None
@@ -73,25 +77,25 @@ def factors(store) -> Factors:
     """当前行情版本的全市场序列。第一次要扫一遍日线（几秒），之后直接用。"""
     global _cached
     snap, cur = store._current()
-    version = snap.market_version
+    version = f"{store.market_dir}|{snap.market_version}"      # 带上目录：不同行情库即使版本号相同也不串
     with _lock:
         if _cached is not None and _cached.version == version:
             return _cached
         days = snap.calendar[-(2 * WINDOW + 1):]
         frame = cur.execute("""
-            WITH x AS (SELECT code, date, close / prev_close - 1 AS r, name, sector_l1, prev_close, volume,
+            WITH x AS (SELECT code, date, CAST(close / prev_close - 1 AS DOUBLE) AS r, prev_close, volume,
                               lag(float_mcap) OVER (PARTITION BY code ORDER BY date) AS w
                        FROM daily WHERE date >= ?)
-            SELECT x.code, x.date, x.r, x.w, coalesce(x.sector_l1, s.sector_l1) AS sector, x.name
-            FROM x LEFT JOIN securities s ON s.code = x.code
-            WHERE x.date > ? AND x.prev_close > 0 AND x.volume > 0 AND x.w IS NOT NULL""",
-                            [(days[0] - pd.Timedelta(days=20)).date(), days[0].date()]).df()
+            SELECT code, date, r, w FROM x WHERE date > ? AND prev_close > 0 AND volume > 0 AND w IS NOT NULL""",
+                            [(days[0] - pd.Timedelta(days=20)).date(), days[0].date()]).fetch_arrow_table().to_pandas(strings_to_categorical=True)
         frame["date"] = pd.to_datetime(frame["date"])
+        meta = cur.execute("SELECT code, name, sector_l1 AS sector FROM securities").df()
         cross = None
         if (snap.path / "cross.parquet").exists():
             x = pd.read_parquet(snap.path / "cross.parquet")
             cross = x.set_index(pd.to_datetime(x["date"]))[[c for c in EXTERNAL if c in x.columns]]
-        _cached = build(frame, version, cross)
+        _cached = build(frame, version, cross, meta)
+        del frame
         return _cached
 
 

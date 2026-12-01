@@ -56,7 +56,10 @@ class Mood:
 
 
 def prepare(daily: pd.DataFrame) -> pd.DataFrame:
-    """daily 列：code,date,high,close,prev_close,amount,name,first_date,sector。返回加好标记、按 code,date 排序的表。"""
+    """小表用（测试、单日）：daily 列 code,date,high,close,prev_close,amount,name,first_date,sector。返回加好标记、按 code,date 排序的表。
+
+    全市场多年的数据不走这里（太占内存），走 load() 里的 FLAG_SQL：同一套认法写在 SQL 里，有测试对着这两处。
+    """
     d = daily[~daily.code.str.startswith("bj")].sort_values(["code", "date"]).reset_index(drop=True)
     ratio = limit_ratio(d.code)
     up = np.round(d.prev_close * (1 + ratio) + 1e-9, 2); down = np.round(d.prev_close * (1 - ratio) + 1e-9, 2)
@@ -65,14 +68,34 @@ def prepare(daily: pd.DataFrame) -> pd.DataFrame:
     d["touch"] = d.high >= up - 0.001
     d["fall"] = d.close <= down + 0.001
     d["ok"] = ~d.name.fillna("").str.upper().str.contains("ST|退") & ((d.date - d.first_date).dt.days > NEW_DAYS)
-    block = ((~d.zt) | (d.code != d.code.shift())).cumsum()
+    return chain(d)
+
+
+def chain(d: pd.DataFrame) -> pd.DataFrame:
+    """在已经按 code,date 排好、带 zt 的表上加：连板数 streak、昨天是不是涨停 yz。"""
+    code = d.code.cat.codes if isinstance(d.code.dtype, pd.CategoricalDtype) else pd.Series(pd.factorize(d.code)[0], index=d.index)
+    first = code != code.shift()
+    block = ((~d.zt) | first).cumsum()
     d["streak"] = d.zt.groupby(block).cumsum().astype("int16")
-    same = d.code == d.code.shift()
-    d["yz"] = d.zt.shift(fill_value=False) & same
+    d["yz"] = d.zt.shift(fill_value=False) & ~first
     return d
 
 
-def metrics(d: pd.DataFrame) -> pd.DataFrame:
+# 和 prepare() 同一套认法，写成 SQL：只取回算指标要用的几列，不把名称、价格这些搬进内存
+FLAG_SQL = f"""
+    WITH x AS (SELECT d.code, d.date, d.high, d.close, d.prev_close, d.name, s.first_date,
+                      CASE WHEN d.code LIKE 'sh68%' OR d.code LIKE 'sz30%' THEN 0.2 ELSE 0.1 END AS k
+               FROM daily d JOIN securities s ON s.code = d.code
+               WHERE d.date >= ? AND d.prev_close > 0 AND d.volume > 0 AND d.code NOT LIKE 'bj%')
+    SELECT code, date, CAST(close / prev_close - 1 AS FLOAT) AS r,
+           close >= round(prev_close * (1 + k) + 1e-9, 2) - 0.001 AS zt,
+           high >= round(prev_close * (1 + k) + 1e-9, 2) - 0.001 AS touch,
+           close <= round(prev_close * (1 - k) + 1e-9, 2) + 0.001 AS fall,
+           NOT (upper(coalesce(name, '')) LIKE '%ST%' OR coalesce(name, '') LIKE '%退%') AND date_diff('day', first_date, date) > {NEW_DAYS} AS ok
+    FROM x ORDER BY code, date"""
+
+
+def metrics(d: pd.DataFrame, amount: pd.Series | None = None) -> pd.DataFrame:
     x = d[d.ok]
     g = x.groupby("date")
     m = pd.DataFrame({"zt": g.zt.sum(), "fall": g.fall.sum(), "touch": g.touch.sum(), "height": g.streak.max(), "chain": (x.streak >= 2).groupby(x.date).sum(),
@@ -83,7 +106,7 @@ def metrics(d: pd.DataFrame) -> pd.DataFrame:
     m["promo"] = gy.zt.mean()                                  # 晋级率
     m["burn"] = (y.r <= -0.05).groupby(y.date).mean()          # 大面率
     m["bomb"] = (m.touch - m.zt) / m.touch.clip(lower=1)       # 炸板率
-    m["amount"] = d.groupby("date").amount.sum()
+    m["amount"] = amount.reindex(m.index) if amount is not None else d.groupby("date").amount.sum()
     m[["relay", "promo", "burn"]] = m[["relay", "promo", "burn"]].fillna(0)
     rk = lambda s: s.rolling(RANK, min_periods=RANK // 2).rank(pct=True) * 100       # noqa: E731
     m["earn"] = pd.concat([rk(m.relay), rk(m.promo), rk(m.zt)], axis=1).mean(axis=1)
@@ -118,24 +141,33 @@ def load(store) -> Mood:
     global _cached
     snap, cur = store._current()
     with _lock:
-        if _cached is not None and _cached.version == snap.version_id:
+        key = str(snap.path)                     # 带上目录：不同行情库即使版本号相同也不串
+        if _cached is not None and _cached.version == key:
             return _cached
-        days = snap.calendar[-(HISTORY + RANK + 2):]
-        daily = cur.execute("""SELECT d.code, d.date, d.high, d.close, d.prev_close, d.amount, d.name, s.first_date, s.sector_l1 AS sector
-                               FROM daily d JOIN securities s ON s.code = d.code
-                               WHERE d.date >= ? AND d.prev_close > 0 AND d.volume > 0""", [days[0].date()]).df()
-        daily["date"] = pd.to_datetime(daily["date"]); daily["first_date"] = pd.to_datetime(daily["first_date"])
-        d = prepare(daily)
-        m = metrics(d)
+        start = snap.calendar[-(HISTORY + RANK + 2):][0].date()
+        # 全市场一千个交易日：标记在 SQL 里打好，代码列用字典编码，内存里只有几列数字
+        d = cur.execute(FLAG_SQL, [start]).fetch_arrow_table().to_pandas(strings_to_categorical=True)
+        d["date"] = pd.to_datetime(d["date"])
+        d = chain(d)
+        amt = cur.execute("SELECT date, sum(amount) AS a FROM daily WHERE date >= ? AND volume > 0 AND code NOT LIKE 'bj%' GROUP BY 1", [start]).df()
+        m = metrics(d, pd.Series(amt.a.values, index=pd.to_datetime(amt.date)))
         last_day = m.index[-1]
-        last = d[(d.date == last_day) & d.ok][["code", "name", "r", "zt", "fall", "streak", "sector"]].reset_index(drop=True)
-        recent = d[d.ok & (d.date >= m.index[-10])][["code", "date", "zt"]]
+        tail = d[(d.date == last_day) & d.ok][["code", "r", "zt", "fall", "streak"]].astype({"code": str})
+        info = cur.execute("""SELECT d.code, d.name, coalesce(d.sector_l1, s.sector_l1) AS sector FROM daily d JOIN securities s ON s.code = d.code
+                              WHERE d.date = ?""", [last_day.date()]).df()
+        last = tail.merge(info, on="code", how="left")[["code", "name", "r", "zt", "fall", "streak", "sector"]].reset_index(drop=True)
+        recent = d[d.ok & (d.date >= m.index[-10])][["code", "date", "zt"]].astype({"code": str})
+        del d, tail
         read = lambda name: pd.read_parquet(snap.path / name) if (snap.path / name).exists() else None      # noqa: E731
         idx = {}
         for code in ("sh000300", "sh000852"):
-            x = cur.execute("SELECT date, close FROM indices WHERE code = ? ORDER BY date", [code]).df()
-            idx[code] = pd.Series(x.close.values, index=pd.to_datetime(x.date))
-        _cached = Mood(snap.version_id, m, last, recent, read("boards.parquet"), read("cross.parquet"), idx)
+            try:
+                x = cur.execute("SELECT date, close FROM indices WHERE code = ? ORDER BY date", [code]).df()
+            except Exception:      # noqa: BLE001 —— 这个行情库没有指数表：风格那一行不显示
+                continue
+            if len(x):
+                idx[code] = pd.Series(x.close.values, index=pd.to_datetime(x.date))
+        _cached = Mood(key, m, last, recent, read("boards.parquet"), read("cross.parquet"), idx)
         return _cached
 
 

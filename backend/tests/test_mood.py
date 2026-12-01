@@ -80,3 +80,42 @@ def test_overnight_numbers_only_use_earlier_dates():
     assert a["vix"]["value"] == 22.0 and a["vix"]["chg"] == pytest.approx(0.1)     # 当天那行（美国时间还没收盘）不能用
     assert "margin" not in a and "basis" not in a and a["volume"]["vs20"] == pytest.approx(0)
     assert [x["key"] for x in mood.angle_lines(a)] == ["volume", "vix"]
+
+
+def test_sql_flags_match_python_rule(tmp_path):
+    """全市场走 SQL 打标记（省内存），小表走 prepare()：两处是同一套认法，这里拿真的行情库对一遍。"""
+    from sixiang.data.baseline_import import import_baseline
+    from sixiang.data.store import MarketStore
+
+    from .conftest import write_daily
+
+    src = tmp_path / "src"
+    (src / "daily").mkdir(parents=True)
+    dates = [d.strftime("%Y-%m-%d") for d in pd.bdate_range("2026-01-05", periods=80)]
+    rng = np.random.default_rng(9)
+    for code, name, step in (("sh600000", "甲", .10), ("sz300001", "乙", .20), ("sh688001", "丙", .20), ("sh600002", "*ST丁", .05), ("sz000001", "戊", .10), ("sh600519", "己", .10)):
+        rows, prev = [], 10.0
+        for i, day in enumerate(dates):
+            kind = rng.choice(["up", "down", "bomb", "flat", "flat", "flat"]) if i > 0 else "flat"
+            lim = round(prev * (1 + step) + 1e-9, 2); low = round(prev * (1 - step) + 1e-9, 2)
+            close = {"up": lim, "down": low, "bomb": round(prev * (1 + step / 2), 2), "flat": round(prev * (1 + rng.normal(0, .01)), 2)}[kind]
+            high = lim if kind in ("up", "bomb") else max(close, prev)
+            rows.append((day, prev, high, min(close, prev), close, prev)); prev = close
+        write_daily(src / "daily" / f"{code}.csv", code, name, rows)
+    import_baseline(src, tmp_path / "data" / "market", "v-test", workers=1, log=lambda *_: None)
+    store = MarketStore(tmp_path / "data" / "market")
+    snap, cur = store._current()
+    sql = cur.execute(mood.FLAG_SQL, [pd.Timestamp("2026-01-01").date()]).df()
+    raw = cur.execute("""SELECT d.code, d.date, d.high, d.close, d.prev_close, d.amount, d.name, s.first_date, s.sector_l1 AS sector
+                         FROM daily d JOIN securities s ON s.code = d.code WHERE d.prev_close > 0 AND d.volume > 0""").df()
+    raw["date"] = pd.to_datetime(raw["date"]); raw["first_date"] = pd.to_datetime(raw["first_date"])
+    py = mood.prepare(raw)
+    assert len(sql) == len(py) == 480 and py.zt.sum() > 20 and py.fall.sum() > 20 and (py.touch & ~py.zt).sum() > 20 and py.ok.sum() > 0
+    for col in ("zt", "touch", "fall", "ok"):
+        assert list(sql[col].astype(bool)) == list(py[col].astype(bool)), col
+    assert np.allclose(sql.r, py.r, atol=1e-6)
+    a = mood.metrics(mood.chain(sql.assign(date=pd.to_datetime(sql["date"]))), py.groupby("date").amount.sum())
+    b = mood.metrics(py)
+    assert a[["zt", "fall", "touch", "height", "chain", "n", "up"]].equals(b[["zt", "fall", "touch", "height", "chain", "n", "up"]])
+    got = mood.load(store).days
+    assert list(got.index) == list(b.index) and (got[["zt", "fall", "height"]].to_numpy() == b[["zt", "fall", "height"]].to_numpy()).all()
