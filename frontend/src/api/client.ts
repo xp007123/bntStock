@@ -382,7 +382,8 @@ export const useMethods = () =>
 export type MoodState = 'hot' | 'split' | 'ebb' | 'ice' | 'quiet' | 'normal'
 export type MoodBoard = { name: string; zt: number; n: number; median: number }
 export type Mood = {
-  date: string; latest: string; is_latest: boolean
+  date: string; latest: string; is_latest: boolean; frozen: boolean; available: string[]
+  money_word?: string | null; money?: { key: string; label: string; say: string; detail: string }[]
   state: MoodState | null; state_name: string | null; summary: string; earn: number | null; lose: number | null
   facts: { zt: number; dt: number; bomb: number | null; relay: number | null; promo: number | null; burn: number | null; up: number; n: number; median: number | null }
   ladder: { height: number; first: number; levels: Record<string, number>; stocks: { code: string; name: string; streak: number }[] }

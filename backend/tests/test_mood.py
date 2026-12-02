@@ -130,6 +130,8 @@ def test_cross_fetch_keeps_each_calendar():
             self.asked = []
 
         def call(self, endpoint, body):
+            if endpoint == "date_sequence":
+                return {"tables": [{"time": ["2026-11-30"], "table": {"ths_dividend_rate_index": [3.05]}}]}
             if endpoint == "edb_service":
                 return {"tables": [{"id": ["S004273887"], "time": ["2026-11-30", "2026-11-27"], "value": ["21640.9", "21071.1"]}]}
             self.asked.append(body["codes"])
@@ -145,7 +147,7 @@ def test_cross_fetch_keeps_each_calendar():
     out = extras.fetch_cross(fake, "2026-11-26", "2026-12-01").set_index("date")
     assert all("," not in c for c in fake.asked) and len(fake.asked) == len(extras.QUOTES)
     assert out.IF["2026-11-26"] == 4070.0 and out.IF["2026-12-01"] == 4062.8          # 美股没有的两天，期货照样在
-    assert np.isnan(out.SPX["2026-12-01"]) and "VIX" not in out and out.MARGIN["2026-11-30"] == 21640.9
+    assert np.isnan(out.SPX["2026-12-01"]) and "VIX" not in out and out.MARGIN["2026-11-30"] == 21640.9 and out.DY300["2026-11-30"] == 3.05
 
 
 def test_look_back_by_date(tmp_path):
@@ -180,3 +182,27 @@ def test_look_back_by_date(tmp_path):
     for bad in (dates[-40].strftime("%Y-%m-%d"), "2026-11-22", "2030-01-01"):
         with pytest.raises(mood.NoSuchDay):
             mood.today(store, bad)
+
+
+def test_money_and_snapshots(tmp_path):
+    """钱多不多：只用当天及以前的数，位置按历史算；快照：存下最新那天，之后回看读原样，“今天”改成“当天”。"""
+    days = pd.bdate_range("2014-01-01", "2026-01-30")
+    rng = np.random.default_rng(3)
+    cross = pd.DataFrame({"date": days, "DY300": 2 + rng.normal(0, .1, len(days)), "CN10Y": np.linspace(4, 1.6, len(days)),
+                          "CN1Y": np.linspace(3, 1.2, len(days)), "AAA1Y": np.linspace(3.8, 1.5, len(days)), "DR007": np.r_[np.full(len(days) - 1, 2.0), 9.9]})
+    m = mood.Mood("t", pd.DataFrame({"zt": 1}, index=days), pd.DataFrame(), pd.DataFrame(columns=["code", "name", "sector"]), None, cross, {})
+    mo = mood.money(m, days[-2])
+    assert mo["liquidity"]["dr007"] == pytest.approx(2.0)                       # 最后一天的 9.9 还没发生
+    assert mo["equity"]["gap"] == pytest.approx(cross.DY300.iloc[-2] - cross.CN10Y.iloc[-2]) and mo["equity"]["pos"] > 0.9
+    assert mo["term"]["spread"] == pytest.approx(cross.CN10Y.iloc[-2] - cross.CN1Y.iloc[-2]) and mo["term"]["pos"] < 0.1
+    word, lines = mood.money_lines(mo)
+    assert [x["key"] for x in lines] == ["liquidity", "equity", "credit", "term"] and "划算" in lines[1]["say"] and "的日子低" in lines[3]["detail"]
+    assert mood.money(mood.Mood("t", m.days, m.detail, m.info, None, None, {})) == {}
+
+    class S:
+        market_dir = tmp_path / "market"
+    store = S()
+    assert mood.saved_dates(store) == [] and mood.saved(store, "2026-01-29") is None
+    mood.save(store, {"date": "2026-01-29", "summary": "今天亢奋：…", "angles": [{"say": "今天小票更强", "detail": "x"}], "strip": [1], "latest": "x"})
+    got = mood.saved(store, "2026-01-29")
+    assert mood.saved_dates(store) == ["2026-01-29"] and "strip" not in got and "latest" not in got and got["summary"] == "今天亢奋：…"

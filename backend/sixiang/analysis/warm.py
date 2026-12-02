@@ -16,7 +16,7 @@ CHECK_SECONDS = 60
 def once(store) -> list[str]:
     from . import crowd, exposure, mood
     done = []
-    for name, job in (("mood", mood.load), ("exposure", exposure.factors), ("crowd", crowd.load)):
+    for name, job in (("mood", mood.load), ("mood-snapshot", mood.save_latest), ("exposure", exposure.factors), ("crowd", crowd.load)):
         try:
             job(store)
             done.append(name)

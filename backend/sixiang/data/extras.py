@@ -24,14 +24,14 @@ from .ifind import IFindClient, from_ths, to_ths
 
 BOARDS, CROSS = "boards.parquet", "cross.parquet"
 BATCH = 200
-YEARS = 4
+START = "2005-01-01"     # 跨资产从这天起：算“钱多不多”在历史上的位置要用长历史（数据量很小）
 
 # 行情接口（cmd_history_quotation，取收盘）
 QUOTES = {"SPX": "SPX.GI", "IXIC": "IXIC.GI", "VIX": "VIX.GI", "HSI": "HSI.HK", "HSTECH": "HSTECH.HK", "USDCNH": "USDCNH.FX",
           "IF": "IFZL.CFE", "IC": "ICZL.CFE", "IM": "IMZL.CFE", "T": "TZL.CFE", "CU": "CUZL.SHF", "AU": "AUZL.SHF", "SC": "SCZL.INE"}
 # 宏观库（edb_service）
 EDB = {"CN10Y": "L001619604", "CN1Y": "L001618296", "US10Y": "G002600774", "USREAL10": "L015211660", "DXY": "G002600885",
-       "MARGIN": "S004273887", "GOLD": "S000025556", "AAA1Y": "L001618023"}
+       "MARGIN": "S004273887", "GOLD": "S000025556", "AAA1Y": "L001618023", "DR007": "L001619493"}
 
 
 def fetch_boards(client: IFindClient, codes: list[str], date: str) -> pd.DataFrame:
@@ -67,6 +67,16 @@ def fetch_cross(client: IFindClient, start: str, end: str) -> pd.DataFrame:
         if key and t.get("time"):
             s = pd.Series(pd.to_numeric(t["value"], errors="coerce"), index=pd.to_datetime(t["time"])).sort_index()
             cols[key] = s[~s.index.duplicated()]
+    try:      # 沪深 300 股息率（算股债性价比）。宏观库里没有，走 date_sequence
+        data = client.call("date_sequence", {"codes": "000300.SH", "startdate": start.replace("-", ""), "enddate": end.replace("-", ""),
+                                             "indipara": [{"indicator": "ths_dividend_rate_index", "indiparams": [""]}]})
+        t = (data.get("tables") or [{}])[0]
+        if t.get("time"):
+            s = pd.Series(pd.to_numeric((t.get("table") or {}).get("ths_dividend_rate_index"), errors="coerce"), index=pd.to_datetime(t["time"])).dropna()
+            if len(s):
+                cols["DY300"] = s
+    except Exception:      # noqa: BLE001
+        pass
     out = pd.DataFrame(cols).sort_index()
     out.index.name = "date"
     return out.reset_index()
@@ -86,7 +96,7 @@ def write(client, staged: Path, base: Path | None, codes: list[str], data_end: s
     """往暂存目录里写两份附属数据。哪份取不到就沿用上一版的，绝不抛异常。返回各自的状态，记进 manifest。"""
     status = {}
     jobs = {BOARDS: lambda: fetch_boards(client, [c for c in codes if not c.startswith("bj")], data_end),
-            CROSS: lambda: fetch_cross(client, (dt.date.fromisoformat(data_end) - dt.timedelta(days=366 * YEARS)).isoformat(), data_end)}
+            CROSS: lambda: fetch_cross(client, START, data_end)}
     for name, job in jobs.items():
         try:
             frame = job()

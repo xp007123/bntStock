@@ -13,6 +13,8 @@
 """
 from __future__ import annotations
 
+import json
+import os
 import re
 import threading
 from dataclasses import dataclass
@@ -23,6 +25,7 @@ import pandas as pd
 RANK = 250            # 位置：和过去多少个交易日比
 HISTORY = 750         # “这种状态之后第二天”用多少天的历史
 STRIP = 30
+MONEY_SINCE = "2007-01-01"   # “钱多不多”的位置和 2007 年以来的每一天比（DR007 从 2015 年才有）
 NEW_DAYS = 45
 HI, LO = 60, 40
 STATES = {"hot": "亢奋", "split": "分歧", "ebb": "退潮", "ice": "冰点", "quiet": "冷清", "normal": "平常"}
@@ -303,6 +306,114 @@ def angle_lines(a: dict, when: str = "今天") -> list[dict]:
     return lines
 
 
+# ---------------------------------------------------------------- 钱多不多（慢变量：一年半载才变，和短线情绪不是一回事）
+
+def _upto(x: pd.DataFrame, key: str, day: pd.Timestamp) -> pd.Series:
+    """某一列在这一天（含）之前的值。中债收益率、DR007、股息率当天就有，不用往前错一天。"""
+    return x[key].dropna()[lambda v: (v.index <= day) & (v.index >= MONEY_SINCE)] if key in x else pd.Series(dtype=float)
+
+
+def _where(s: pd.Series) -> float | None:
+    return float((s <= s.iloc[-1]).mean()) if len(s) >= 250 else None
+
+
+def money(mood: Mood, day: pd.Timestamp | None = None) -> dict:
+    """股债性价比、银行间的钱、信用利差、长短端：现在的值，以及在 2007 年以来（DR007 是 2015 年以来）的位置。缺哪样就不给哪样。"""
+    if mood.cross is None:
+        return {}
+    day = mood.days.index[-1] if day is None else day
+    x = mood.cross.set_index(pd.to_datetime(mood.cross["date"])).drop(columns="date").sort_index()
+    out: dict = {}
+    dy, bond = _upto(x, "DY300", day), _upto(x, "CN10Y", day)
+    if len(dy) and len(bond):
+        gap = (dy - bond.reindex(dy.index, method="ffill")).dropna()
+        if len(gap) and (day - gap.index[-1]).days <= 7:
+            out["equity"] = {"dy": float(dy.iloc[-1]), "bond": float(bond.iloc[-1]), "gap": float(gap.iloc[-1]), "pos": _where(gap)}
+    dr = _upto(x, "DR007", day).rolling(20).mean().dropna()
+    if len(dr) and (day - dr.index[-1]).days <= 7:
+        out["liquidity"] = {"dr007": float(dr.iloc[-1]), "pos": _where(dr)}
+    aaa, one = _upto(x, "AAA1Y", day), _upto(x, "CN1Y", day)
+    if len(aaa) and len(one):
+        sp = (aaa - one.reindex(aaa.index, method="ffill")).dropna()
+        if len(sp) and (day - sp.index[-1]).days <= 7:
+            out["credit"] = {"spread": float(sp.iloc[-1]), "pos": _where(sp)}
+    if len(bond) and len(one):
+        term = (bond - one.reindex(bond.index, method="ffill")).dropna()
+        if len(term) and (day - term.index[-1]).days <= 7:
+            out["term"] = {"spread": float(term.iloc[-1]), "pos": _where(term), "chg60": float(bond.iloc[-1] - bond.iloc[-61]) if len(bond) > 61 else None}
+    return out
+
+
+def _pct(p: float | None) -> str:
+    if p is None:
+        return ""
+    return f"，比 {p * 100:.0f}% 的日子高" if p >= 0.5 else f"，比 {(1 - p) * 100:.0f}% 的日子低"
+
+
+def money_lines(mo: dict) -> tuple[str | None, list[dict]]:
+    """一句话 + 几行。门槛：位置 ≥ 80% 算高，≤ 20% 算低。"""
+    lines, word = [], None
+    if v := mo.get("liquidity"):
+        p = v["pos"]
+        say = "银行间的钱很松" if p is not None and p <= 0.2 else "银行间的钱偏紧" if p is not None and p >= 0.8 else "银行间的钱不松不紧"
+        word = "钱松" if p is not None and p <= 0.2 else "钱紧" if p is not None and p >= 0.8 else "钱不松不紧"
+        lines.append({"key": "liquidity", "label": "银行间的钱", "say": say, "detail": f"DR007（银行之间借 7 天钱的利率）近 20 天平均 {v['dr007']:.2f}%{_pct(p)}（2015 年以来）"})
+    if v := mo.get("equity"):
+        p = v["pos"]
+        say = "拿股票比拿国债划算得多" if p is not None and p >= 0.8 else "拿股票不比拿国债划算" if p is not None and p <= 0.2 else "股票和国债差不多划算"
+        lines.append({"key": "equity", "label": "股票和国债比", "say": say,
+                      "detail": f"沪深 300 的股息率 {v['dy']:.2f}%，10 年国债 {v['bond']:.2f}%，差 {v['gap']:+.2f} 个百分点{_pct(p)}（2007 年以来）。利率一路走低，这几年一直偏高"})
+    if v := mo.get("credit"):
+        p = v["pos"]
+        say = "债市对企业违约很不担心" if p is not None and p <= 0.2 else "债市对企业违约比较担心" if p is not None and p >= 0.8 else "债市对企业违约不算担心"
+        lines.append({"key": "credit", "label": "信用利差", "say": say, "detail": f"AAA 企业 1 年期票据比 1 年国债多 {v['spread'] * 100:.0f} 个基点{_pct(p)}（2007 年以来）"})
+    if v := mo.get("term"):
+        p = v["pos"]
+        say = "长短期利率挨得很近，债市对经济预期平淡" if p is not None and p <= 0.2 else "长期利率明显高于短期，债市预期经济在变好" if p is not None and p >= 0.8 else "长短期利率差距正常"
+        chg = v.get("chg60")
+        lines.append({"key": "term", "label": "长短端", "say": say,
+                      "detail": f"10 年国债比 1 年多 {v['spread'] * 100:.0f} 个基点{_pct(p)}" + (f"；10 年国债近 3 个月{'涨' if chg >= 0 else '跌'}了 {abs(chg) * 100:.0f} 个基点" if chg is not None else "")})
+    return word, lines
+
+
+# ---------------------------------------------------------------- 快照：每天收盘后的复盘原样存下来，回看读它
+
+def snap_dir(store) -> "os.PathLike":
+    from pathlib import Path
+    return Path(store.market_dir).parent / "mood"
+
+
+def save(store, result: dict) -> None:
+    """只存最新那天的；同一天可以覆盖（附属数据补齐后再存一次），过了这一天就不再动。"""
+    d = snap_dir(store)
+    d.mkdir(parents=True, exist_ok=True)
+    keep = {k: v for k, v in result.items() if k not in ("strip", "latest", "is_latest", "available", "frozen")}
+    tmp = d / f".{result['date']}.json.tmp"
+    tmp.write_text(json.dumps(keep, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, d / f"{result['date']}.json")
+
+
+def saved(store, date: str) -> dict | None:
+    f = snap_dir(store) / f"{date}.json"
+    return json.loads(f.read_text(encoding="utf-8")) if f.exists() else None
+
+
+def saved_dates(store) -> list[str]:
+    d = snap_dir(store)
+    return sorted(f.stem for f in d.glob("????-??-??.json")) if d.exists() else []
+
+
+def save_latest(store) -> str:
+    r = today(store)
+    save(store, r)
+    return r["date"]
+
+
+def _strip(f: pd.DataFrame) -> list[dict]:
+    return [{"date": d.strftime("%Y-%m-%d"), "state": s, "earn": None if pd.isna(e) else round(float(e)), "lose": None if pd.isna(lo) else round(float(lo)), "zt": int(z), "dt": int(t)}
+            for d, s, e, lo, z, t in zip(f.index[-STRIP:], f.state[-STRIP:], f.earn[-STRIP:], f.lose[-STRIP:], f.zt[-STRIP:], f.fall[-STRIP:])]
+
+
 class NoSuchDay(KeyError):
     pass
 
@@ -316,6 +427,15 @@ def today(store, date: str | None = None) -> dict:
     full = mood.days
     latest = full.index[-1]
     day = latest if not date else pd.Timestamp(date)
+    strip_days = [d.strftime("%Y-%m-%d") for d in full.index[-STRIP:]]
+    available = sorted(set(saved_dates(store)) | set(strip_days))
+    if day != latest:
+        snap = saved(store, day.strftime("%Y-%m-%d"))
+        if snap is not None:                       # 当时存下来的原样（当时写的“今天”改成“当天”）
+            then = lambda t: t.replace("今天", "当天") if isinstance(t, str) else t      # noqa: E731
+            snap = {**snap, "summary": then(snap["summary"]), "angles": [{**a, "say": then(a["say"]), "detail": then(a["detail"])} for a in snap.get("angles", [])]}
+            return {**snap, "latest": latest.strftime("%Y-%m-%d"), "is_latest": False, "frozen": True,
+                    "available": available, "strip": _strip(full)}
     if day not in full.index[-STRIP:]:
         raise NoSuchDay(date)
     m = full.loc[:day]
@@ -343,11 +463,11 @@ def today(store, date: str | None = None) -> dict:
         head += f"；涨停最多的行业是{th['industries'][0]['name']}（{th['industries'][0]['zt']} 只）"
     if th and th.get("breadth") is not None:
         head += f"；行业上{breadth_text(th['breadth'])}"
-    f = full
-    strip = [{"date": d.strftime("%Y-%m-%d"), "state": s, "earn": None if pd.isna(e) else round(float(e)), "lose": None if pd.isna(lo) else round(float(lo)), "zt": int(z), "dt": int(t)}
-             for d, s, e, lo, z, t in zip(f.index[-STRIP:], f.state[-STRIP:], f.earn[-STRIP:], f.lose[-STRIP:], f.zt[-STRIP:], f.fall[-STRIP:])]
+    strip = _strip(full)
+    mword, mlines = money_lines(money(mood, day))
     num = lambda v: None if pd.isna(v) else float(v)      # noqa: E731
-    return {"date": day.strftime("%Y-%m-%d"), "latest": latest.strftime("%Y-%m-%d"), "is_latest": bool(day == latest),
+    return {"date": day.strftime("%Y-%m-%d"), "latest": latest.strftime("%Y-%m-%d"), "is_latest": bool(day == latest), "frozen": False, "available": available,
+            "money_word": mword, "money": mlines,
             "state": st, "state_name": STATES.get(st), "summary": head + "。",
             "earn": num(row.earn), "lose": num(row.lose),
             "facts": {"zt": int(row.zt), "dt": int(row.fall), "bomb": num(row.bomb), "relay": num(row.relay), "promo": num(row.promo), "burn": num(row.burn),

@@ -51,7 +51,8 @@
 .mood-strip button:hover { transform: scaleY(1.15); }
 .mood-strip button.on { outline-color: var(--ink); }
 .mood-nav { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mood-nav b { font: 600 13px/1 var(--font); color: var(--ink); min-width: 42px; text-align: center; }
+.mood-nav select { height: 26px; padding: 0 6px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: 600 13px/1 var(--font); cursor: pointer; }
+.mood-money { font-style: normal; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: var(--r-pill); background: var(--bg-deep); color: var(--ink-2); margin-left: 8px; }
 .mood-nav button { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 26px; padding: 0 4px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
 .mood-nav button:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
 .mood-nav button:disabled { opacity: .35; cursor: default; }

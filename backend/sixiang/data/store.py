@@ -5,6 +5,7 @@ CURRENT 指针变化时自动切换到新版本；查询结果带版本 id，便
 from __future__ import annotations
 
 import datetime as dt
+import os
 import threading
 from dataclasses import dataclass
 from pathlib import Path
@@ -76,7 +77,10 @@ class MarketStore:
         with self._lock:
             if self._snapshot is None or self._snapshot.version_id != version_id:
                 path = versions.version_path(self.market_dir, version_id)
-                con = duckdb.connect(config={"enable_object_cache": True})
+                # 不在内存里缓存 parquet 文件本身（全市场扫一遍会留下几百 MB，服务上限只有 4G）；只缓存文件元数据。
+                # memory_limit 给 DuckDB 自己的上限，超了它会落盘或报错，不会把整个服务拖到被系统杀掉。
+                con = duckdb.connect(config={"enable_external_file_cache": False, "parquet_metadata_cache": True,
+                                             "memory_limit": os.environ.get("SIXIANG_DUCKDB_MEMORY", "1500MB")})
                 for table in ("daily", "securities", "indices", "calendar"):
                     file = path / f"{table}.parquet"
                     if file.exists():

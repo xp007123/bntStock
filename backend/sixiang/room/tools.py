@@ -640,6 +640,8 @@ def market_mood(ctx: ToolContext) -> ToolResult:
     if th.get("industries"):
         parts.append("涨停最多的行业：" + "、".join(f"{i['name']} {i['zt']} 只" for i in th["industries"][:3]) + f"；行业上{mood.breadth_text(th.get('breadth'))}。")
     parts += [f"{a['label']}：{a['say']}（{a['detail']}）。" for a in d["angles"]]
+    if d.get("money"):
+        parts.append(f"钱多不多（一年半载才变的慢变量）：{d.get('money_word') or ''}。" + "".join(f"{a['label']}：{a['say']}（{a['detail']}）。" for a in d["money"]))
     aft = d["after"]
     if aft["n"] >= 20 and aft["burn"] is not None:
         parts.append(f"过去三年这种状态出现过 {aft['n']} 天，第二天的大面率平均 {P(aft['burn'])}，平时是 {P(aft['base_burn'])}：差别不大的话就别当信号。")

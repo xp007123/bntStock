@@ -32,8 +32,11 @@ export default function MoodCard() {
   if (q.isError || !d) return null
   const f = d.facts
   const th = d.themes
-  const at = d.strip.findIndex(s => s.date === d.date)
-  const go = (i: number) => { const s = d.strip[i]; if (s) setDate(s.date === d.latest ? undefined : s.date) }
+  const days = d.available?.length ? d.available : d.strip.map(s => s.date)
+  const at = days.indexOf(d.date)
+  const pick = (v: string) => setDate(v === d.latest ? undefined : v)
+  const go = (i: number) => { const v = days[i]; if (v) pick(v) }
+  const stripGo = (i: number) => { const s = d.strip[i]; if (s) pick(s.date) }
   const when = d.is_latest ? '今天' : '当天'
   const levels = Object.entries(d.ladder.levels).map(([k, v]) => [Number(k), v] as const).sort((a, b) => b[0] - a[0])
   return (
@@ -42,8 +45,10 @@ export default function MoodCard() {
         <span>{d.is_latest ? '今天的情绪' : `${d.date.slice(5)} 的情绪`}{d.state && <em className={`mood-state ${d.state}`}>{MOOD_NAMES[d.state]}</em>}</span>
         <span className="mood-nav">
           <button type="button" onClick={() => go(at - 1)} disabled={at <= 0} aria-label="前一个交易日"><ChevronLeft size={16} /></button>
-          <b className="num">{d.date.slice(5)}</b>
-          <button type="button" onClick={() => go(at + 1)} disabled={at < 0 || at >= d.strip.length - 1} aria-label="后一个交易日"><ChevronRight size={16} /></button>
+          <select className="num" value={d.date} onChange={e => pick(e.target.value)} aria-label="选一天回看">
+            {[...days].reverse().map(v => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <button type="button" onClick={() => go(at + 1)} disabled={at < 0 || at >= days.length - 1} aria-label="后一个交易日"><ChevronRight size={16} /></button>
           {!d.is_latest && <button type="button" className="back" onClick={() => setDate(undefined)}>回到最新</button>}
           <span className="muted">收盘后的复盘 · 只是描述，不是信号</span>
         </span>
@@ -99,7 +104,7 @@ export default function MoodCard() {
           <p className="mood-line">涨停最多的行业：{th.industries.length ? th.industries.map(i => `${i.name} ${i.zt} 只`).join('、') : `${when}没有`}</p>
           <p className="mood-line">涨得最多：{th.best.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}
             <i className="sep" />跌得最多：{th.worst.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}</p>
-          <p className="mood-foot">题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{th.concepts.length > 0 && th.covered != null && <>上面几个题材盖住了{when} {pct(th.covered)} 的涨停股。</>}{!d.is_latest && <>回看用的是最新的板块归属，和当时看到的可能略有出入。</>}</p>
+          <p className="mood-foot">题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{th.concepts.length > 0 && th.covered != null && <>上面几个题材盖住了{when} {pct(th.covered)} 的涨停股。</>}{!d.is_latest && !d.frozen && <>这一天没有存下当时的复盘，是用最新的板块归属重算的，题材和当时看到的可能略有出入。</>}{d.frozen && <>这是当天收盘后存下来的原样。</>}</p>
         </div>
       )}
 
@@ -112,11 +117,20 @@ export default function MoodCard() {
         </div>
       )}
 
+      {(d.money ?? []).length > 0 && (
+        <div className="mood-block">
+          <h3>钱多不多{d.money_word && <em className="mood-money">{d.money_word}</em>}<span className="muted">这几样一年半载才变，和上面的短线情绪不是一回事</span></h3>
+          <ul className="mood-angles">
+            {d.money!.map(a => <li key={a.key}><span>{a.label}</span><b>{a.say}</b><small>{a.detail}</small></li>)}
+          </ul>
+        </div>
+      )}
+
       <div className="mood-block">
         <h3>近 {d.strip.length} 个交易日<span className="muted">点哪一天就回看哪一天 · 情绪变得很快，一种状态通常只持续一两天</span></h3>
         <div className="mood-strip">
           {d.strip.map((s, i) => (
-            <button type="button" key={s.date} className={`${s.state ?? 'none'} ${s.date === d.date ? 'on' : ''}`} onClick={() => go(i)} aria-pressed={s.date === d.date}
+            <button type="button" key={s.date} className={`${s.state ?? 'none'} ${s.date === d.date ? 'on' : ''}`} onClick={() => stripGo(i)} aria-pressed={s.date === d.date}
               aria-label={`回看 ${s.date.slice(5)}`} title={`${s.date.slice(5)} ${s.state ? MOOD_NAMES[s.state] : '—'} · 涨停 ${s.zt} 跌停 ${s.dt}`} />
           ))}
         </div>
