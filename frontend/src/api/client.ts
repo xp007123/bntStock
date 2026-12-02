@@ -382,7 +382,8 @@ export const useMethods = () =>
 export type MoodState = 'hot' | 'split' | 'ebb' | 'ice' | 'quiet' | 'normal'
 export type MoodBoard = { name: string; zt: number; n: number; median: number }
 export type Mood = {
-  date: string; state: MoodState | null; state_name: string | null; summary: string; earn: number | null; lose: number | null
+  date: string; latest: string; is_latest: boolean
+  state: MoodState | null; state_name: string | null; summary: string; earn: number | null; lose: number | null
   facts: { zt: number; dt: number; bomb: number | null; relay: number | null; promo: number | null; burn: number | null; up: number; n: number; median: number | null }
   ladder: { height: number; first: number; levels: Record<string, number>; stocks: { code: string; name: string; streak: number }[] }
   themes: {
@@ -393,7 +394,9 @@ export type Mood = {
   after: { n: number; burn: number | null; base_burn: number | null; relay: number | null; base_relay: number | null }
   strip: { date: string; state: MoodState | null; earn: number | null; lose: number | null; zt: number; dt: number }[]
 }
-export const useMood = () => useQuery({ queryKey: ['market', 'mood'], queryFn: () => get<Mood>('/market/mood'), staleTime: 5 * 60_000, retry: false })
+/** date 不给是最新一天；给了就是回看那一天（只能是最近 30 个交易日）。切换日期时先留着上一份，不闪。 */
+export const useMood = (date?: string) =>
+  useQuery({ queryKey: ['market', 'mood', date ?? 'latest'], queryFn: () => get<Mood>('/market/mood', date ? { date } : undefined), staleTime: 5 * 60_000, retry: false, placeholderData: keepPreviousData })
 
 // ---------------------------------------------------------------- 自选押了什么
 

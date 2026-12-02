@@ -1,4 +1,6 @@
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
+import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { type Mood, type MoodState, useMood } from '../../api/client'
 import { fmtPct, trendClass } from '../../lib/format'
 import './mood.css'
@@ -23,18 +25,28 @@ export function Gauge({ label, value, kind }: { label: string; value: number | n
  * 数字全部来自引擎；最上面那句话是规则拼的，不是模型写的。只描述，不当信号。
  */
 export default function MoodCard() {
-  const q = useMood()
+  const [date, setDate] = useState<string | undefined>(undefined)     // 不选就是最新一天
+  const q = useMood(date)
   const d: Mood | undefined = q.data
   if (q.isLoading) return <section className="card mood"><div className="card-title"><span>今天的情绪</span></div><p className="muted">正在复盘（第一次要算几秒）…</p></section>
   if (q.isError || !d) return null
   const f = d.facts
   const th = d.themes
+  const at = d.strip.findIndex(s => s.date === d.date)
+  const go = (i: number) => { const s = d.strip[i]; if (s) setDate(s.date === d.latest ? undefined : s.date) }
+  const when = d.is_latest ? '今天' : '当天'
   const levels = Object.entries(d.ladder.levels).map(([k, v]) => [Number(k), v] as const).sort((a, b) => b[0] - a[0])
   return (
     <section className="card mood fade-in">
       <div className="card-title">
-        <span>今天的情绪{d.state && <em className={`mood-state ${d.state}`}>{MOOD_NAMES[d.state]}</em>}</span>
-        <span className="muted">{d.date.slice(5)} 收盘后的复盘 · 只是描述，不是信号</span>
+        <span>{d.is_latest ? '今天的情绪' : `${d.date.slice(5)} 的情绪`}{d.state && <em className={`mood-state ${d.state}`}>{MOOD_NAMES[d.state]}</em>}</span>
+        <span className="mood-nav">
+          <button type="button" onClick={() => go(at - 1)} disabled={at <= 0} aria-label="前一个交易日"><ChevronLeft size={16} /></button>
+          <b className="num">{d.date.slice(5)}</b>
+          <button type="button" onClick={() => go(at + 1)} disabled={at < 0 || at >= d.strip.length - 1} aria-label="后一个交易日"><ChevronRight size={16} /></button>
+          {!d.is_latest && <button type="button" className="back" onClick={() => setDate(undefined)}>回到最新</button>}
+          <span className="muted">收盘后的复盘 · 只是描述，不是信号</span>
+        </span>
       </div>
       <p className="mood-say">{d.summary}</p>
 
@@ -48,7 +60,7 @@ export default function MoodCard() {
             <span>涨停 <b className="num up">{f.zt}</b></span>
             <span>跌停 <b className="num down">{f.dt}</b></span>
             <span>炸板率 <b className="num">{pct(f.bomb)}</b></span>
-            <span>昨天涨停的今天 <b className={`num ${trendClass(f.relay)}`}>{fmtPct(f.relay, 1)}</b></span>
+            <span>前一天涨停的{when} <b className={`num ${trendClass(f.relay)}`}>{fmtPct(f.relay, 1)}</b></span>
             <span>晋级率 <b className="num">{pct(f.promo)}</b></span>
             <span>大面率 <b className="num">{pct(f.burn)}</b></span>
           </div>
@@ -56,7 +68,7 @@ export default function MoodCard() {
 
         <div className="mood-block">
           <h3>连板梯队<span className="muted">最高 {d.ladder.height} 板 · 首板 {d.ladder.first} 只</span></h3>
-          {levels.length === 0 ? <p className="muted">今天没有两连板以上的票。</p> : (
+          {levels.length === 0 ? <p className="muted">{when}没有两连板以上的票。</p> : (
             <ul className="mood-ladder">
               {levels.map(([n, count]) => (
                 <li key={n}>
@@ -84,10 +96,10 @@ export default function MoodCard() {
               ))}
             </div>
           )}
-          <p className="mood-line">涨停最多的行业：{th.industries.length ? th.industries.map(i => `${i.name} ${i.zt} 只`).join('、') : '今天没有'}</p>
+          <p className="mood-line">涨停最多的行业：{th.industries.length ? th.industries.map(i => `${i.name} ${i.zt} 只`).join('、') : `${when}没有`}</p>
           <p className="mood-line">涨得最多：{th.best.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}
             <i className="sep" />跌得最多：{th.worst.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}</p>
-          <p className="mood-foot">题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{th.concepts.length > 0 && th.covered != null && <>上面几个题材盖住了今天 {pct(th.covered)} 的涨停股。</>}</p>
+          <p className="mood-foot">题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{th.concepts.length > 0 && th.covered != null && <>上面几个题材盖住了{when} {pct(th.covered)} 的涨停股。</>}{!d.is_latest && <>回看用的是最新的板块归属，和当时看到的可能略有出入。</>}</p>
         </div>
       )}
 
@@ -101,16 +113,19 @@ export default function MoodCard() {
       )}
 
       <div className="mood-block">
-        <h3>近 {d.strip.length} 个交易日<span className="muted">情绪变得很快，一种状态通常只持续一两天</span></h3>
+        <h3>近 {d.strip.length} 个交易日<span className="muted">点哪一天就回看哪一天 · 情绪变得很快，一种状态通常只持续一两天</span></h3>
         <div className="mood-strip">
-          {d.strip.map(s => <i key={s.date} className={s.state ?? 'none'} title={`${s.date.slice(5)} ${s.state ? MOOD_NAMES[s.state] : '—'} · 涨停 ${s.zt} 跌停 ${s.dt}`} />)}
+          {d.strip.map((s, i) => (
+            <button type="button" key={s.date} className={`${s.state ?? 'none'} ${s.date === d.date ? 'on' : ''}`} onClick={() => go(i)} aria-pressed={s.date === d.date}
+              aria-label={`回看 ${s.date.slice(5)}`} title={`${s.date.slice(5)} ${s.state ? MOOD_NAMES[s.state] : '—'} · 涨停 ${s.zt} 跌停 ${s.dt}`} />
+          ))}
         </div>
         <div className="mood-legend">{(Object.keys(MOOD_NAMES) as MoodState[]).map(k => <span key={k}><i className={k} />{MOOD_NAMES[k]}</span>)}</div>
       </div>
 
       {d.state && d.after.n >= 20 && d.after.burn != null && d.after.base_burn != null && (
         <p className="mood-after">说句实话：过去三年“{MOOD_NAMES[d.state]}”出现过 {d.after.n} 天，第二天昨日涨停的票里吃大面的平均占 <b className="num">{pct(d.after.burn)}</b>，平时是 <b className="num">{pct(d.after.base_burn)}</b>
-          {Math.abs(d.after.burn - d.after.base_burn) < 0.02 ? '，差别不大——这块只帮你看清今天，别拿它猜明天。' : '。亏钱那一面有点惯性，赚钱那一面基本没有。'}</p>
+          {Math.abs(d.after.burn - d.after.base_burn) < 0.02 ? '，差别不大——这块只帮你看清今天，别拿它猜第二天。' : '。亏钱那一面有点惯性，赚钱那一面基本没有。'}</p>
       )}
     </section>
   )

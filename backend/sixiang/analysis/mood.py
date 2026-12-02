@@ -48,8 +48,8 @@ def limit_ratio(code: pd.Series) -> np.ndarray:
 class Mood:
     version: str
     days: pd.DataFrame          # 每个交易日一行：各项指标、赚钱 / 亏钱效应、状态
-    last: pd.DataFrame          # 最新一天每只票一行：code,name,r,zt,fall,streak,sector
-    recent: pd.DataFrame        # 最近 10 个交易日每只票：code,date,zt（算题材延续几天用）
+    detail: pd.DataFrame        # 最近 STRIP+10 个交易日每只票一行：code,date,r,zt,fall,streak（回看某一天的梯队和题材用）
+    info: pd.DataFrame          # 每只票：code,name,sector
     boards: pd.DataFrame | None
     cross: pd.DataFrame | None
     indices: dict[str, pd.Series]
@@ -151,13 +151,10 @@ def load(store) -> Mood:
         d = chain(d)
         amt = cur.execute("SELECT date, sum(amount) AS a FROM daily WHERE date >= ? AND volume > 0 AND code NOT LIKE 'bj%' GROUP BY 1", [start]).df()
         m = metrics(d, pd.Series(amt.a.values, index=pd.to_datetime(amt.date)))
-        last_day = m.index[-1]
-        tail = d[(d.date == last_day) & d.ok][["code", "r", "zt", "fall", "streak"]].astype({"code": str})
-        info = cur.execute("""SELECT d.code, d.name, coalesce(d.sector_l1, s.sector_l1) AS sector FROM daily d JOIN securities s ON s.code = d.code
-                              WHERE d.date = ?""", [last_day.date()]).df()
-        last = tail.merge(info, on="code", how="left")[["code", "name", "r", "zt", "fall", "streak", "sector"]].reset_index(drop=True)
-        recent = d[d.ok & (d.date >= m.index[-10])][["code", "date", "zt"]].astype({"code": str})
-        del d, tail
+        keep = m.index[-(STRIP + 10):][0]
+        detail = d[d.ok & (d.date >= keep)][["code", "date", "r", "zt", "fall", "streak"]].astype({"code": str}).reset_index(drop=True)
+        info = cur.execute("SELECT code, name, sector_l1 AS sector FROM securities").df()
+        del d
         read = lambda name: pd.read_parquet(snap.path / name) if (snap.path / name).exists() else None      # noqa: E731
         idx = {}
         for code in ("sh000300", "sh000852"):
@@ -167,7 +164,7 @@ def load(store) -> Mood:
                 continue
             if len(x):
                 idx[code] = pd.Series(x.close.values, index=pd.to_datetime(x.date))
-        _cached = Mood(key, m, last, recent, read("boards.parquet"), read("cross.parquet"), idx)
+        _cached = Mood(key, m, detail, info, read("boards.parquet"), read("cross.parquet"), idx)
         return _cached
 
 
@@ -244,8 +241,10 @@ def _pos(s: pd.Series, value: float) -> float | None:
     return float((tail <= value).mean()) if len(tail) >= RANK // 2 else None
 
 
-def angles(mood: Mood) -> dict:
-    m, day = mood.days, mood.days.index[-1]
+def angles(mood: Mood, day: pd.Timestamp | None = None) -> dict:
+    """某一天收盘时能知道的几样：量能、风格、融资、期货贴水、隔夜 VIX。day 不给就是最新一天。"""
+    day = mood.days.index[-1] if day is None else day
+    m = mood.days.loc[:day]
     out: dict = {}
     base = m.amount.iloc[-21:-1].mean()
     if base > 0:
@@ -281,7 +280,7 @@ def breadth_text(v: float | None) -> str:
     return "" if v is None else "普涨" if v >= 0.8 else "多数行业在涨" if v >= 0.6 else "涨跌各半，各走各的" if v > 0.4 else "多数行业在跌" if v > 0.2 else "普跌"
 
 
-def angle_lines(a: dict) -> list[dict]:
+def angle_lines(a: dict, when: str = "今天") -> list[dict]:
     lines = []
     if v := a.get("volume"):
         word = "明显放量" if v["vs20"] >= 0.2 else "放量" if v["vs20"] >= 0.08 else "明显缩量" if v["vs20"] <= -0.2 else "缩量" if v["vs20"] <= -0.08 else "量能和前些天差不多"
@@ -298,27 +297,45 @@ def angle_lines(a: dict) -> list[dict]:
         lines.append({"key": "vix", "label": "外面的恐慌（参考）", "say": "美股恐慌指数偏高" if v["value"] >= 25 else "美股恐慌指数偏低" if v["value"] < 15 else "美股恐慌指数平常",
                       "detail": f"隔夜 VIX {v['value']:.1f}，{'升' if v['chg'] >= 0 else '降'} {abs(v['chg']) * 100:.0f}%。它和 A 股短线情绪的关系历来不强"})
     if v := a.get("style"):
-        word = "今天小票更强" if v["today"] >= 0.003 else "今天大票更强" if v["today"] <= -0.003 else "今天大票小票差不多"
+        word = f"{when}小票更强" if v["today"] >= 0.003 else f"{when}大票更强" if v["today"] <= -0.003 else f"{when}大票小票差不多"
         lines.append({"key": "style", "label": "风格", "say": word,
-                      "detail": f"中证 1000 比沪深 300 今天{'多' if v['today'] >= 0 else '少'}涨 {abs(v['today']) * 100:.2f} 个百分点，近 5 天{'多' if v['week'] >= 0 else '少'} {abs(v['week']) * 100:.1f} 个"})
+                      "detail": f"中证 1000 比沪深 300 {when}{'多' if v['today'] >= 0 else '少'}涨 {abs(v['today']) * 100:.2f} 个百分点，近 5 天{'多' if v['week'] >= 0 else '少'} {abs(v['week']) * 100:.1f} 个"})
     return lines
 
 
-def today(store) -> dict:
+class NoSuchDay(KeyError):
+    pass
+
+
+def today(store, date: str | None = None) -> dict:
+    """某一天收盘后的复盘。date 不给就是最新一天；只能回看最近 STRIP 个交易日。
+
+    回看用的是现在这份数据算的：板块归属是最新的（不是当天的），所以很早以前的题材可能和当时看到的略有出入。
+    """
     mood = load(store)
-    m = mood.days
-    row, day = m.iloc[-1], m.index[-1]
+    full = mood.days
+    latest = full.index[-1]
+    day = latest if not date else pd.Timestamp(date)
+    if day not in full.index[-STRIP:]:
+        raise NoSuchDay(date)
+    m = full.loc[:day]
+    row = m.iloc[-1]
     st = row.state
-    hist = m.tail(HISTORY).assign(next_burn=m.burn.shift(-1), next_relay=m.relay.shift(-1)).dropna(subset=["next_burn"])
+    when = "今天" if day == latest else "当天"
+    hist = full.tail(HISTORY).assign(next_burn=full.burn.shift(-1), next_relay=full.relay.shift(-1)).dropna(subset=["next_burn"])
     same = hist[hist.state == st] if st else hist.iloc[0:0]
     after = {"n": int(len(same)), "burn": float(same.next_burn.mean()) if len(same) else None, "base_burn": float(hist.next_burn.mean()) if len(hist) else None,
              "relay": float(same.next_relay.mean()) if len(same) else None, "base_relay": float(hist.next_relay.mean()) if len(hist) else None}
-    chain = mood.last[mood.last.streak >= 2].sort_values(["streak", "r"], ascending=False)
-    ladder = {"height": int(row.height), "first": int((mood.last.streak == 1).sum()), "levels": {int(k): int(v) for k, v in chain.streak.value_counts().sort_index(ascending=False).items()},
+    det = mood.detail
+    last = det[det.date == day].merge(mood.info, on="code", how="left")[["code", "name", "r", "zt", "fall", "streak", "sector"]].reset_index(drop=True)
+    last["name"] = last.name.fillna(last.code)
+    recent = det[(det.date <= day) & (det.date >= m.index[-10:][0])][["code", "date", "zt"]]
+    chain = last[last.streak >= 2].sort_values(["streak", "r"], ascending=False)
+    ladder = {"height": int(row.height), "first": int((last.streak == 1).sum()), "levels": {int(k): int(v) for k, v in chain.streak.value_counts().sort_index(ascending=False).items()},
               "stocks": [{"code": c, "name": n, "streak": int(s)} for c, n, s in zip(chain.code[:12], chain.name[:12], chain.streak[:12])]}
-    th = themes(mood.last, mood.recent, mood.boards, m.zt / m.n.clip(lower=1))
-    ang = angles(mood)
-    head = f"今天{STATES[st]}：{SAY[st]}" if st else SAY[None]
+    th = themes(last, recent, mood.boards, full.zt / full.n.clip(lower=1))
+    ang = angles(mood, day)
+    head = f"{when}{STATES[st]}：{SAY[st]}" if st else SAY[None]
     if th and th["concepts"]:
         t = th["concepts"][0]
         head += f"；涨停最集中的是{t['name']}（{t['zt']} 只" + (f"，已经连着 {t['days']} 天" if t["days"] >= 2 else "") + "）"
@@ -326,11 +343,13 @@ def today(store) -> dict:
         head += f"；涨停最多的行业是{th['industries'][0]['name']}（{th['industries'][0]['zt']} 只）"
     if th and th.get("breadth") is not None:
         head += f"；行业上{breadth_text(th['breadth'])}"
+    f = full
     strip = [{"date": d.strftime("%Y-%m-%d"), "state": s, "earn": None if pd.isna(e) else round(float(e)), "lose": None if pd.isna(lo) else round(float(lo)), "zt": int(z), "dt": int(t)}
-             for d, s, e, lo, z, t in zip(m.index[-STRIP:], m.state[-STRIP:], m.earn[-STRIP:], m.lose[-STRIP:], m.zt[-STRIP:], m.fall[-STRIP:])]
+             for d, s, e, lo, z, t in zip(f.index[-STRIP:], f.state[-STRIP:], f.earn[-STRIP:], f.lose[-STRIP:], f.zt[-STRIP:], f.fall[-STRIP:])]
     num = lambda v: None if pd.isna(v) else float(v)      # noqa: E731
-    return {"date": day.strftime("%Y-%m-%d"), "state": st, "state_name": STATES.get(st), "summary": head + "。",
+    return {"date": day.strftime("%Y-%m-%d"), "latest": latest.strftime("%Y-%m-%d"), "is_latest": bool(day == latest),
+            "state": st, "state_name": STATES.get(st), "summary": head + "。",
             "earn": num(row.earn), "lose": num(row.lose),
             "facts": {"zt": int(row.zt), "dt": int(row.fall), "bomb": num(row.bomb), "relay": num(row.relay), "promo": num(row.promo), "burn": num(row.burn),
                       "up": int(row.up), "n": int(row.n), "median": num(row["median"])},
-            "ladder": ladder, "themes": th, "angles": angle_lines(ang), "after": after, "strip": strip}
+            "ladder": ladder, "themes": th, "angles": angle_lines(ang, when), "after": after, "strip": strip}

@@ -146,3 +146,37 @@ def test_cross_fetch_keeps_each_calendar():
     assert all("," not in c for c in fake.asked) and len(fake.asked) == len(extras.QUOTES)
     assert out.IF["2026-11-26"] == 4070.0 and out.IF["2026-12-01"] == 4062.8          # 美股没有的两天，期货照样在
     assert np.isnan(out.SPX["2026-12-01"]) and "VIX" not in out and out.MARGIN["2026-11-30"] == 21640.9
+
+
+def test_look_back_by_date(tmp_path):
+    """回看：最近 30 个交易日里的任意一天都能出一份完整复盘；更早的、没有行情的日子拒绝。"""
+    from sixiang.data.baseline_import import import_baseline
+    from sixiang.data.store import MarketStore
+
+    from .conftest import write_daily
+
+    src = tmp_path / "src"
+    (src / "daily").mkdir(parents=True)
+    dates = pd.bdate_range("2025-09-01", periods=320)
+    rng = np.random.default_rng(12)
+    for code, name in (("sh600000", "甲"), ("sz000001", "乙"), ("sh600519", "丙"), ("sh600001", "丁")):
+        rows, prev = [], 10.0
+        for day in dates:
+            up = rng.random() < .15
+            close = round(prev * 1.1 + 1e-9, 2) if up else round(prev * (1 + rng.normal(0, .01)), 2)
+            rows.append((day.strftime("%Y-%m-%d"), prev, max(close, prev), min(close, prev), close, prev)); prev = close
+        write_daily(src / "daily" / f"{code}.csv", code, name, rows)
+    import_baseline(src, tmp_path / "data" / "market", "v-look", workers=1, log=lambda *_: None)
+    store = MarketStore(tmp_path / "data" / "market")
+    now = mood.today(store)
+    assert now["is_latest"] and now["date"] == now["latest"] == dates[-1].strftime("%Y-%m-%d") and now["summary"].startswith("今天") and len(now["strip"]) == 30
+    past_day = now["strip"][10]
+    past = mood.today(store, past_day["date"])
+    assert not past["is_latest"] and past["date"] == past_day["date"] and past["latest"] == now["latest"] and past["summary"].startswith("当天")
+    assert past["facts"]["zt"] == past_day["zt"] and past["strip"] == now["strip"]                    # 数字和状态条上那一格对得上；状态条始终是最近 30 天
+    d = mood.load(store).detail
+    want = d[(d.date == past_day["date"]) & (d.streak >= 2)]
+    assert sum(past["ladder"]["levels"].values()) == len(want) and {s["name"] for s in past["ladder"]["stocks"]} <= {"甲", "乙", "丙", "丁"}
+    for bad in (dates[-40].strftime("%Y-%m-%d"), "2026-11-22", "2030-01-01"):
+        with pytest.raises(mood.NoSuchDay):
+            mood.today(store, bad)

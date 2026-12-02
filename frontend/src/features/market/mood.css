@@ -46,13 +46,23 @@
 .mood-angles small { font-size: 12px; line-height: 1.6; color: var(--muted); }
 
 .mood-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; height: 26px; }
-.mood-strip i, .mood-legend i { border-radius: 4px; background: var(--bg-deep); }
-.mood i.hot { background: var(--up); }
-.mood i.split { background: var(--series-3); }
-.mood i.ebb { background: var(--down-soft); box-shadow: inset 0 0 0 1px var(--down); }
-.mood i.ice { background: var(--down); }
-.mood i.quiet { background: var(--line-strong); }
-.mood i.normal { background: var(--bg-deep); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.mood-strip button, .mood-legend i { border-radius: 4px; background: var(--bg-deep); }
+.mood-strip button { border: 0; padding: 0; cursor: pointer; transition: transform var(--t-fast) var(--ease), outline-color var(--t-fast) var(--ease); outline: 2px solid transparent; outline-offset: 1px; }
+.mood-strip button:hover { transform: scaleY(1.15); }
+.mood-strip button.on { outline-color: var(--ink); }
+.mood-nav { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.mood-nav b { font: 600 13px/1 var(--font); color: var(--ink); min-width: 42px; text-align: center; }
+.mood-nav button { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 26px; padding: 0 4px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.mood-nav button:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
+.mood-nav button:disabled { opacity: .35; cursor: default; }
+.mood-nav button.back { padding: 0 10px; font: 500 12px/1 var(--font); }
+.mood-nav .muted { margin-left: 6px; }
+.mood i.hot, .mood-strip button.hot { background: var(--up); }
+.mood i.split, .mood-strip button.split { background: var(--series-3); }
+.mood i.ebb, .mood-strip button.ebb { background: var(--down-soft); box-shadow: inset 0 0 0 1px var(--down); }
+.mood i.ice, .mood-strip button.ice { background: var(--down); }
+.mood i.quiet, .mood-strip button.quiet { background: var(--line-strong); }
+.mood i.normal, .mood-strip button.normal { background: var(--bg-deep); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .mood-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
 .mood-legend span { display: inline-flex; align-items: center; gap: 5px; }
 .mood-legend i { width: 10px; height: 10px; flex: none; }

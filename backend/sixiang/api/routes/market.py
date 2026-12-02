@@ -25,11 +25,14 @@ def _guard(fn, *args, **kwargs):
 
 
 @router.get("/market/mood")
-def market_mood(request: Request):
-    """今天的情绪：收盘后的复盘（短线情绪、板块、钱和恐慌、风格）。数字全部由引擎从日线和附属数据算出。"""
+def market_mood(request: Request, date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$")):
+    """某一天收盘后的情绪复盘（短线情绪、板块、钱和恐慌、风格）。date 不给是最新一天；只能回看最近 30 个交易日。"""
     from ...analysis import mood
 
-    return _guard(mood.today, _store(request))
+    try:
+        return _guard(mood.today, _store(request), date)
+    except mood.NoSuchDay as exc:
+        raise HTTPException(404, "只能回看最近 30 个交易日里有行情的日子") from exc
 
 
 @router.get("/data/version")
