@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import os
+import threading
 from contextlib import asynccontextmanager
 
 from fastapi import Depends, FastAPI, HTTPException
@@ -78,6 +79,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             warm.start(market_store)                 # 只在开了每日同步的环境（线上）预热
         for job in pick_schedules:
             job.start()
+        quote_service.background = True               # 服务跑起来了：报价分析有旧结果先给旧的，后台重算
+        threading.Thread(target=quote_service.warm_all, daemon=True, name="quotes-warm").start()
         yield
         if scheduler:
             scheduler.stop()

@@ -10,11 +10,13 @@
 .hero-kicker { display: block; font-size: 13px; letter-spacing: .12em; color: var(--on-night-muted); margin-bottom: 18px; }
 .hero h1 { font-size: 76px; font-weight: 700; line-height: 1.14; letter-spacing: .01em; color: var(--on-night); }
 .hero h1 em { font-style: normal; color: var(--accent); }
-.hero .lede { margin-top: 24px; max-width: 500px; font-size: 16px; line-height: 1.85; color: var(--on-night-muted); }
-.asks { margin-top: 40px; display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
-.asks div { padding: 16px 18px; border-radius: var(--r-lg); background: #fff8f20f; border: 1px solid var(--on-night-line); backdrop-filter: blur(8px); }
-.asks b { display: block; font-size: 17px; font-weight: 600; line-height: 1.5; color: var(--on-night); }
-.asks span { font-size: 13px; color: var(--on-night-muted); }
+.hero .lede { margin-top: 22px; max-width: 520px; font-size: 18px; line-height: 1.7; color: var(--on-night); opacity: .82; }
+/* 这里有什么：四行，细线分开，不做成卡片 */
+.asks { margin: 40px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 36px; border-top: 1px solid var(--on-night-line); }
+.asks li { display: flex; gap: 14px; padding: 18px 0; border-bottom: 1px solid var(--on-night-line); }
+.asks i { font-style: normal; font-size: 12px; line-height: 26px; letter-spacing: .08em; color: var(--accent); }
+.asks b { display: block; font-size: 17px; font-weight: 600; line-height: 26px; color: var(--on-night); }
+.asks span { display: block; margin-top: 4px; font-size: 13px; line-height: 1.7; color: var(--on-night-muted); }
 .story footer { display: flex; gap: 24px; font-size: 12px; color: var(--on-night-muted); letter-spacing: .04em; }
 
 /* 右：登录 */

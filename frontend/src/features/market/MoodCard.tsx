@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
 import { type Mood, type MoodState, useMood } from '../../api/client'
+import DatePicker from '../../components/DatePicker'
 import { fmtPct, trendClass } from '../../lib/format'
 import './mood.css'
 
@@ -33,9 +33,7 @@ export default function MoodCard() {
   const f = d.facts
   const th = d.themes
   const days = d.available?.length ? d.available : d.strip.map(s => s.date)
-  const at = days.indexOf(d.date)
   const pick = (v: string) => setDate(v === d.latest ? undefined : v)
-  const go = (i: number) => { const v = days[i]; if (v) pick(v) }
   const stripGo = (i: number) => { const s = d.strip[i]; if (s) pick(s.date) }
   const when = d.is_latest ? '今天' : '当天'
   const levels = Object.entries(d.ladder.levels).map(([k, v]) => [Number(k), v] as const).sort((a, b) => b[0] - a[0])
@@ -44,11 +42,7 @@ export default function MoodCard() {
       <div className="card-title">
         <span>{d.is_latest ? '今天的情绪' : `${d.date.slice(5)} 的情绪`}{d.state && <em className={`mood-state ${d.state}`}>{MOOD_NAMES[d.state]}</em>}</span>
         <span className="mood-nav">
-          <button type="button" onClick={() => go(at - 1)} disabled={at <= 0} aria-label="前一个交易日"><ChevronLeft size={16} /></button>
-          <select className="num" value={d.date} onChange={e => pick(e.target.value)} aria-label="选一天回看">
-            {[...days].reverse().map(v => <option key={v} value={v}>{v}</option>)}
-          </select>
-          <button type="button" onClick={() => go(at + 1)} disabled={at < 0 || at >= days.length - 1} aria-label="后一个交易日"><ChevronRight size={16} /></button>
+          <DatePicker size="sm" value={date && days.includes(date) ? date : d.date} days={days} busy={q.isPlaceholderData} onChange={pick} />
           {!d.is_latest && <button type="button" className="back" onClick={() => setDate(undefined)}>回到最新</button>}
           <span className="muted">收盘后的复盘 · 只是描述，不是信号</span>
         </span>

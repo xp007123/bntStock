@@ -33,7 +33,7 @@ export const ME_TABS = [
   { to: '/judgments', label: '我的判断' },
 ]
 export const MARKET_TABS = [
+  { to: '/market', label: '大盘' },
   { to: '/watch', label: '自选' },
   { to: '/stocks', label: '个股' },
-  { to: '/market', label: '大盘' },
 ]

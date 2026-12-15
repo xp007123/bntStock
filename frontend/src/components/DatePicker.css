@@ -1,0 +1,32 @@
+/* 全站统一的日期选择 */
+.dp { position: relative; display: inline-flex; align-items: center; gap: 6px; }
+.dp-label { font-size: 13px; color: var(--muted); margin-right: 2px; white-space: nowrap; }
+.dp-step, .dp-value { display: inline-flex; align-items: center; justify-content: center; height: 34px; border-radius: var(--r); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.dp-step { width: 34px; padding: 0; }
+.dp-value { gap: 8px; padding: 0 12px; color: var(--muted); }
+.dp-value b { font: 600 16px/1 var(--display); color: var(--ink); min-width: 98px; text-align: center; }
+.dp-step:hover:not(:disabled), .dp-value:hover:not(:disabled), .dp-value[aria-expanded='true'] { border-color: var(--ink); color: var(--ink); }
+.dp-step:disabled, .dp-value:disabled { opacity: .35; cursor: default; }
+.dp.sm .dp-step, .dp.sm .dp-value { height: 28px; border-radius: var(--r-sm); }
+.dp.sm .dp-step { width: 28px; }
+.dp.sm .dp-value { padding: 0 8px; gap: 6px; }
+.dp.sm .dp-value b { font-size: 13px; min-width: 82px; }
+.dp-spin { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line-strong); border-top-color: var(--accent); animation: dp-spin .7s linear infinite; }
+@keyframes dp-spin { to { transform: rotate(360deg); } }
+
+.dp-pop { position: absolute; z-index: 30; top: calc(100% + 6px); right: 0; width: 272px; padding: 12px; border-radius: var(--r-lg); border: 1px solid var(--line); background: var(--surface); box-shadow: var(--lift); }
+.dp-pop.left { right: auto; left: 0; }
+.dp-month { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.dp-month b { font: 600 14px/1 var(--display); color: var(--ink); }
+.dp-month button { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink-2); cursor: pointer; }
+.dp-month button:hover:not(:disabled) { background: var(--bg); color: var(--ink); }
+.dp-month button:disabled { opacity: .3; cursor: default; }
+.dp-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
+.dp-week { font-size: 12px; color: var(--faint); text-align: center; padding: 4px 0; }
+.dp-grid button { height: 32px; border: 0; border-radius: var(--r-sm); background: none; color: var(--ink); font: 500 13px/1 var(--font); cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.dp-grid button:hover:not(:disabled):not(.on) { background: var(--accent-softer); }
+.dp-grid button:disabled { color: var(--faint); opacity: .45; cursor: default; }
+.dp-grid button.on { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.dp-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); font-size: 12px; min-height: 22px; }
+.dp-foot button { border: 0; background: none; padding: 0; color: var(--accent-ink); font: 500 12px/1 var(--font); cursor: pointer; }
+.dp-foot button:hover { text-decoration: underline; }

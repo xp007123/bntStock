@@ -4,6 +4,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { ArrowLeft, ArrowRight, Trash2 } from 'lucide-react'
 import { type QuoteAnomaly, type QuoteAnomalyType, type QuoteDay, removeQuoteDay, useMe, useQuoteDay, useQuoteUploads } from '../../api/client'
 import SubNav, { PICK_TABS } from '../../components/SubNav'
+import DatePicker from '../../components/DatePicker'
 import { displayCode, fmtPct, trendClass } from '../../lib/format'
 import { LevelTrend, RatioHist } from './QuoteCharts'
 import { QuoteJobs, QuoteUpload } from './QuoteUpload'
@@ -42,7 +43,7 @@ export default function QuotesPage() {
     { id: 'stats', label: '统计与口径' },
   ] : []
   return (
-    <div className="picks quotes">
+    <div className={`picks quotes${q.isPlaceholderData ? ' qt-loading' : ''}`}>
       <SubNav items={PICK_TABS} />
       <header className="qt-head fade-in">
         <div>
@@ -51,14 +52,12 @@ export default function QuotesPage() {
           <p className="muted">几家券商每天的个股、ETF 场外香草看涨期权报价，自动找出期权费被单独涨价的票。</p>
         </div>
         {d && d.dates.length > 0 && (
-          <label className="qt-date">报价日
-            <select value={d.date ?? ''} onChange={e => go({ date: e.target.value })} aria-label="选报价日">
-              {d.dates.map(x => <option key={x} value={x}>{x}</option>)}
-            </select>
-          </label>
+          <DatePicker label="报价日" value={date && d.dates.includes(date) ? date : d.date} days={d.dates} busy={q.isPlaceholderData} onChange={v => go({ date: v })} />
         )}
       </header>
-      {q.isLoading ? <div className="state">读取中…</div>
+      {q.isPlaceholderData ? <div className="qt-wait">正在读取 {date} 的数据（这一天第一次打开要算十几秒，下面暂时还是之前那天的）…</div>
+        : d?.refreshing && <div className="qt-wait">有新数据进来了，正在后台重算；下面先显示上一次的结果，算完自动换上。</div>}
+      {q.isLoading ? <div className="state">读取中（第一次要算十几秒）…</div>
         : q.isError ? <div className="state error">{q.error.message}</div>
         : d && (
           <>

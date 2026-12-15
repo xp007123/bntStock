@@ -43,6 +43,11 @@ class QuoteService:
         self._ifind = ifind                  # 取 iFinD 客户端的函数（没配凭证时抛错）
         self._cache: dict[tuple, dict] = {}
         self._hit_cache: dict[tuple, dict] = {}
+        self._level_cache: dict[tuple, list] = {}
+        self._stale: dict[str, tuple[str, dict]] = {}     # 日期 → (算的时候的版本, 结果)：版本对不上时先给它，后台重算
+        self._running: set[str] = set()                   # 正在后台重算的日期
+        self._busy: dict[str, threading.Lock] = {}        # 同一天同时只算一份
+        self.background = False                           # 服务真正跑起来以后才打开：有旧结果就先给旧的，后台重算（测试里关着，每次现算）
         self._lock = threading.Lock()
         self._jobs = threading.Lock()        # 飞书 / ETF 同一时间只跑一个
         self.status: dict[str, dict] = {}    # 最近一次飞书取数、ETF 同步的结果（管理页显示）
@@ -124,6 +129,8 @@ class QuoteService:
 
     # ---------------------------------------------------------- 事件：解禁（问财）和“近月特别贵”那几只的公告
     def _after_ingest(self, date: str) -> None:
+        if self.background:
+            self.warm(date)
         if self.auto_events and self._ifind is not None:
             threading.Thread(target=self.sync_events, args=(date,), daemon=True).start()
 
@@ -337,10 +344,100 @@ class QuoteService:
         return {k: v for k, v in out.items() if v}
 
     def _analyze(self, date: str) -> dict:
+        """这一天的分析结果。算一次要几十秒，所以：内存里有就用；库里存的版本对得上也直接用；
+        对不上（有人刚传了新报价、行情刚同步）时先给上次的结果并标 refreshing，后台重算；从没算过才当场算。"""
         key = (date, self.store.stamp(), self._market_id())
         with self._lock:
             if key in self._cache:
                 return self._cache[key]
+            old = self._stale.get(date)
+        if old is None:
+            old = self.store.load_result(date)
+            if old:
+                with self._lock:
+                    self._stale[date] = old
+        if old and old[0] == "|".join(key):
+            with self._lock:
+                self._cache = {k: v for k, v in self._cache.items() if k[1:] == key[1:]} | {key: old[1]}
+            return old[1]
+        if old and self.background:
+            self._refresh(date)
+            return {**old[1], "refreshing": True}
+        return self._compute_once(date)
+
+    def _compute_once(self, date: str) -> dict:
+        lock = self._busy.setdefault(date, threading.Lock())
+        with lock:                                         # 两个请求同时来：第二个等第一个算完直接拿
+            key = (date, self.store.stamp(), self._market_id())
+            with self._lock:
+                if key in self._cache:
+                    return self._cache[key]
+            out = self._compute(date, key)
+            try:
+                self.store.save_result(date, "|".join(key), out)
+            except Exception:  # noqa: BLE001  存不上不影响这次返回
+                log.exception("报价分析结果没存上 %s", date)
+            with self._lock:
+                self._stale[date] = ("|".join(key), out)
+            return out
+
+    def _refresh(self, date: str) -> None:
+        with self._lock:
+            if date in self._running:
+                return
+            self._running.add(date)
+
+        def run():
+            try:
+                self._compute_once(date)
+            except Exception:  # noqa: BLE001
+                log.exception("后台重算报价分析出错 %s", date)
+            finally:
+                with self._lock:
+                    self._running.discard(date)
+        threading.Thread(target=run, daemon=True, name=f"quotes-{date}").start()
+
+    def warm(self, date: str | None = None) -> None:
+        """后台把这一天（不给就是最新一天）算好：服务启动时、报价进来后、行情同步后调。已经是最新的不会重算。"""
+        d = date or self._pick_date(None)
+        if not d:
+            return
+        key = "|".join((d, self.store.stamp(), self._market_id()))
+        old = self._stale.get(d) or self.store.load_result(d)
+        if not old or old[0] != key:
+            self._refresh(d)
+
+    def warm_all(self) -> None:
+        """服务启动时：先把最新一天算好，再把从没算过的日子一天天补上（算过的等有人看时再后台更新）。"""
+        try:
+            latest = self._pick_date(None)
+            if not latest:
+                return
+            key = "|".join((latest, self.store.stamp(), self._market_id()))
+            old = self.store.load_result(latest)
+            if not old or old[0] != key:
+                self._compute_once(latest)
+            for d in sorted(self.dates(), reverse=True):
+                if d != latest and not self.store.load_result(d):
+                    self._compute_once(d)
+        except Exception:  # noqa: BLE001
+            log.exception("预先计算报价分析出错")
+
+    def _level(self, days: list[dict], date: str) -> list[dict]:
+        """整体贵贱走势：每个报价日每家券商个股平值期权费的中位数。一天的结果只跟那天的报价有关，算过就记住。"""
+        out = []
+        for d in sorted({x["date"] for x in days if x["date"] <= date})[-TREND_DAYS:]:
+            k = (d, tuple(sorted((x["broker"], x["uploaded_at"]) for x in days if x["date"] == d)))
+            with self._lock:
+                got = self._level_cache.get(k)
+            if got is None:
+                got = A.level_trend(self.store.atm_fees([d]))
+                with self._lock:
+                    self._level_cache = {a: b for a, b in self._level_cache.items() if a[0] != d} | {k: got}
+            out += got
+        return out
+
+    def _compute(self, date: str, key: tuple) -> dict:
         days, brokers_today, prev_dates, q, today, prev = self._frames(date)
 
         codes = sorted(today.code.unique())
@@ -402,8 +499,7 @@ class QuoteService:
                    for c, es in unlock_by.items() if c in quoted
                    for e in es if date < e["event_date"] <= end1 and (e["value"] or 0) >= UNLOCK_MIN]
         unlocks.sort(key=lambda x: -(x["value"] or 0))
-        trend_dates = sorted({d["date"] for d in days if d["date"] <= date})[-TREND_DAYS:]
-        level = A.level_trend(self.store.quotes(trend_dates)) if trend_dates else []
+        level = self._level(days, date)
         stock_ratio = bp[(bp.kind == "stock") & (bp.tenor == 3)].ratio.dropna()
         out = {
             "date": date,
@@ -479,7 +575,8 @@ class QuoteService:
                     alerts.append(f"{b['broker']} 撤了{sec['sector']} {sec['dropped_rate'] * 100:.0f}% 的报价")
                 elif "raised" in sec["flags"]:
                     alerts.append(f"{b['broker']} 给{sec['sector']} {sec['raised_rate'] * 100:.0f}% 的票涨了价")
-        return {"date": d, "brokers": len(a["brokers"]), "codes": a["codes"], "flagged": len(a["signals"]), "signals": a["signal_counts"],
+        return {"date": d, "refreshing": bool(a.get("refreshing")),
+                "brokers": len(a["brokers"]), "codes": a["codes"], "flagged": len(a["signals"]), "signals": a["signal_counts"],
                 "counts": a["counts"], "stars": stars, "marked": len({m["code"] for m in self.store.marks(date=d)}),
                 "median_ratio": a["stats"]["median_ratio"], "sector_alerts": alerts[:3]}
 

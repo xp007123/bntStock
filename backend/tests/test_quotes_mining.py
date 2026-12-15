@@ -286,3 +286,48 @@ def test_quota_upload_marks_dropped_quota_as_signal(app):  # noqa: F811
     assert up(book, date=DAYS[3]).status_code == 200 and len(c.get("/api/quotes").json()["signals"]) == 1
     assert c.post("/api/quotes/remove", json={"date": DAYS[3], "broker": "甲证券"}).status_code == 200
     assert up(book, date=DAYS[3]).status_code == 200 and c.get("/api/quotes").json()["signals"] == []
+
+
+def test_stored_result_served_first_then_refreshed(app):  # noqa: F811
+    """算好的结果存在库里：重启后直接读；有新报价时先给上次的结果（标 refreshing），后台算完再换成新的。"""
+    import time
+
+    from fastapi.testclient import TestClient
+
+    from sixiang.quotes.service import QuoteService
+
+    from .conftest import login_as_admin
+    from .test_picks import DAYS
+
+    c = TestClient(app)
+    login_as_admin(c)
+    svc = app.state.quotes
+    book = long_book([["000001.SZ", "甲股份", "van", "100%", "3.00%", "", "6.00%", "", "", 500]])
+    assert c.post("/api/quotes/upload", params={"broker": "甲证券", "date": DAYS[3]}, content=book).status_code == 200
+    first = c.get("/api/quotes").json()
+    assert first["codes"] == 1 and not first.get("refreshing")
+    key, saved = svc.store.load_result(DAYS[3])
+    assert saved["codes"] == 1 and key.startswith(DAYS[3])
+
+    fresh = QuoteService(svc.store, svc.market, svc.etf)          # 相当于服务重启：内存里什么都没有
+    calls = []
+    real = fresh._compute
+    fresh._compute = lambda d, k: calls.append(d) or real(d, k)
+    assert fresh.day(DAYS[3])["codes"] == 1 and calls == []       # 直接读库，不重算
+
+    fresh.background = True
+    two = long_book([["000001.SZ", "甲股份", "van", "100%", "3.00%", "", "6.00%", "", "", 500],
+                     ["600000.SH", "乙股份", "van", "100%", "4.00%", "", "7.00%", "", "", 500]])
+    fresh.upload(two, "x.xlsx", "乙证券", DAYS[3], "测试")
+    got = fresh.day(DAYS[3])
+    assert got["refreshing"] is True and got["codes"] == 1        # 先给旧的
+    for _ in range(100):
+        if not fresh._running and not fresh.day(DAYS[3]).get("refreshing"):
+            break
+        time.sleep(0.1)
+    done = fresh.day(DAYS[3])
+    assert done["codes"] == 2 and not done.get("refreshing") and fresh.card()["refreshing"] is False
+    assert svc.store.load_result(DAYS[3])[1]["codes"] == 2
+
+    assert fresh.store.remove(DAYS[3], "甲证券") and fresh.store.remove(DAYS[3], "乙证券")
+    assert svc.store.load_result(DAYS[3]) is None                 # 这天的报价删光了，结果也不留

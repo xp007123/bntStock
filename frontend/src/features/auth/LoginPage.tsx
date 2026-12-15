@@ -3,10 +3,17 @@ import { Navigate, useNavigate, useSearchParams } from 'react-router-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import { ApiError, login, register, useMe } from '../../api/client'
 import HomeResearchPet from '../../components/xiaosi/HomeResearchPet'
-import Seal from '../../components/Seal'
 import './auth.css'
 
 type Mode = 'login' | 'register'
+
+/** 登录页左侧讲的四件事：这里有什么。只说事实，不学股民口吻，不放数字。 */
+const FEATURES: [string, string][] = [
+  ['问小四', '个股、期权、常用的买点，翻完 2007 年以来的日线再回答'],
+  ['策略名单', '每个交易日开盘后出名单，过往表现都摆在那里'],
+  ['大师群聊', '同一只票，听几位投资大师角色各自怎么看'],
+  ['判断封存', '写下你的判断，到期自动揭晓，对错都留底'],
+]
 
 /** 登录首页：左侧墨黑主视觉与小四，右侧登录 / 注册。注册后需管理员审核。不放任何示意数字。 */
 export default function LoginPage() {
@@ -25,14 +32,14 @@ export default function LoginPage() {
         </header>
         <div className="hero fade-in">
           <div className="hero-xiaosi"><HomeResearchPet size={140} /></div>
-          <span className="hero-kicker">A 股投研 · 用历史数据算概率</span>
+          <span className="hero-kicker">A 股投研工具</span>
           <h1>心里有数，<br />再<em>出手</em>。</h1>
-          <p className="lede">说出你的判断，小四用 2007 年以来的全部日线替你算一算：这种情况以前出现过多少次，后来是涨是跌，最坏会怎样。</p>
-          <div className="asks">
-            <div><b>问个股</b><span>这只票还能涨吗</span></div>
-            <div><b>问期权</b><span>这个期权费值不值</span></div>
-            <div><b>问方法</b><span>我这招到底灵不灵</span></div>
-          </div>
+          <p className="lede">每一个判断，先看历史上类似的情况后来怎么样。</p>
+          <ul className="asks">
+            {FEATURES.map(([name, note], i) => (
+              <li key={name}><i className="num">0{i + 1}</i><div><b>{name}</b><span>{note}</span></div></li>
+            ))}
+          </ul>
         </div>
         <footer><span>数字来自历史统计，不构成投资建议</span><span>数据每个交易日收盘后更新</span></footer>
       </section>
@@ -47,8 +54,7 @@ export default function LoginPage() {
           {mode === 'login' ? <LoginForm next={next} /> : <RegisterForm onDone={() => setMode('login')} />}
         </div>
         <div className="keeper fade-in">
-          <Seal size={48}>已<br />封存</Seal>
-          <p><b>小四</b>替你算概率，也替你保管每一个判断。到期那天，结果和当初的判断会一起摆在你面前。</p>
+          <p>目前是邀请制内测。提交申请后由管理员审核，通过就能登录。</p>
         </div>
       </aside>
     </main>

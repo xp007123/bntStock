@@ -176,7 +176,7 @@ table { font-variant-numeric: tabular-nums; }
 }
 /* 触屏没有悬停：不让卡片“抬起来”停在那儿 */
 @media (hover: none) {
-  .tpl-card:hover, .index-card:hover, .jd-list li a:hover { transform: none; box-shadow: var(--shadow); }
+  .tpl-card:hover, .jd-list li a:hover { transform: none; box-shadow: var(--shadow); }
 }
 
 /* 页内二级切换（验证方法、行情） */

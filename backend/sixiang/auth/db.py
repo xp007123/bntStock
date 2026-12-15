@@ -1,7 +1,7 @@
 """业务数据库（账号与会话）。默认 SQLite，SIXIANG_DATABASE_URL 可切换到 PostgreSQL / MySQL。"""
 from __future__ import annotations
 
-from sqlalchemy import (Boolean, Column, DateTime, Float, Integer, MetaData, String, Table, Text, UniqueConstraint, create_engine, event)
+from sqlalchemy import (Boolean, Column, DateTime, Float, Integer, LargeBinary, MetaData, String, Table, Text, UniqueConstraint, create_engine, event)
 from sqlalchemy.dialects import mysql
 from sqlalchemy.engine import Engine
 
@@ -236,6 +236,14 @@ quote_caps = Table(
     Column("broker", String(40), primary_key=True),
     Column("code", String(12), primary_key=True),
     Column("cap", Float, nullable=False),
+    Column("created_at", DateTime(), nullable=False),
+)
+
+quote_results = Table(
+    "quote_results", metadata,                                # 每个报价日算好的分析结果（压缩的 JSON）。页面直接读，不用每次现算
+    Column("date", String(10), primary_key=True),
+    Column("key", String(600), nullable=False),               # 算的时候用的报价版本 + 行情版本；对不上说明该重算了
+    Column("body", LargeBinary(2 ** 24 - 1), nullable=False),
     Column("created_at", DateTime(), nullable=False),
 )
 

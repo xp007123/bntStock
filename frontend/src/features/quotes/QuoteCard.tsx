@@ -14,7 +14,7 @@ export default function QuoteCard({ c, full = false }: { c: Card; full?: boolean
     <Link to="/picks/quotes" className={`card sc ${full ? 'full' : ''}`}>
       <div className="sc-top">
         <b>香草报价分析</b>
-        <span className="sc-when">{when}</span>
+        <span className="sc-when">{when}{c.refreshing && ' · 更新中'}</span>
       </div>
       {c.date ? (
         <div className="sc-body">

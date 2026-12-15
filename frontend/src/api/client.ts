@@ -655,6 +655,8 @@ export type QuoteSectorMoves = {
 }
 export type QuoteUnlock = { code: string; name: string | null; event_date: string; value: number | null; text: string | null; near: number | null; ratio: number | null }
 export type QuoteDay = {
+  /** 有新数据进来、后台正在重算时为 true：页面先显示上一份，过几秒再取 */
+  refreshing?: boolean
   date: string | null; dates: string[]; brokers: QuoteBroker[]; codes?: number; stocks?: number; etfs?: number; floor_rows?: number
   signals: QuoteSignal[]; signal_counts: Record<QuoteLevel, number>; levels: Record<QuoteLevel, string>
   anomalies: QuoteAnomaly[]; counts: Partial<Record<QuoteAnomalyType, number>>; marks: QuoteMark[]
@@ -671,6 +673,7 @@ export type QuoteDay = {
   compare: QuoteBrokerCompare[]; sectors: QuoteSectorMoves[]; unlocks: QuoteUnlock[]; events_synced: boolean
 }
 export type QuoteCard = {
+  refreshing?: boolean
   date: string | null; brokers: number; codes: number; flagged: number; marked: number; median_ratio?: number | null; sector_alerts?: string[]
   /** flagged = 有期权费异动的票数；signals 是三档各几只 */
   signals: Record<QuoteLevel, number>
@@ -693,9 +696,11 @@ export type QuoteJobStatus = {
 export type QuoteAsk = { date: string; items: { broker: string; date: string; tenor: number; horizon: number; fee: number; floor: boolean }[] }
 
 export const useQuoteCard = (enabled: boolean) =>
-  useQuery({ queryKey: ['quotes', 'card'], queryFn: () => get<QuoteCard>('/quotes/card'), enabled, staleTime: 60_000 })
+  useQuery({ queryKey: ['quotes', 'card'], queryFn: () => get<QuoteCard>('/quotes/card'), enabled, staleTime: 60_000,
+             refetchInterval: q => q.state.data?.refreshing ? 4_000 : false })
 export const useQuoteDay = (date?: string) =>
-  useQuery({ queryKey: ['quotes', 'day', date ?? 'latest'], queryFn: () => get<QuoteDay>('/quotes', { date }), placeholderData: keepPreviousData, staleTime: 30_000 })
+  useQuery({ queryKey: ['quotes', 'day', date ?? 'latest'], queryFn: () => get<QuoteDay>('/quotes', { date }), placeholderData: keepPreviousData, staleTime: 30_000,
+             refetchInterval: q => q.state.data?.refreshing ? 4_000 : false })
 export const useQuoteStock = (code: string, date?: string) =>
   useQuery({ queryKey: ['quotes', 'stock', code, date ?? 'latest'], queryFn: () => get<QuoteStock>(`/quotes/stock/${code}`, { date }), staleTime: 30_000 })
 export const useQuoteNotices = (code: string, date: string | null | undefined, enabled: boolean) =>

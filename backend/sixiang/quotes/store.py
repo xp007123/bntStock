@@ -2,18 +2,25 @@
 from __future__ import annotations
 
 import datetime as dt
+import gzip
+import json
 
 import pandas as pd
 from sqlalchemy import delete, func, insert, select, update
 from sqlalchemy.engine import Engine
 
-from ..auth.db import option_quotes, quote_caps, quote_days, quote_events, quote_marks
+from ..auth.db import option_quotes, quote_caps, quote_days, quote_events, quote_marks, quote_results
 
 MARK_TAGS = ("关注", "能做", "不碰")
 
 
 def _now() -> dt.datetime:
     return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+def _plain(v):
+    """numpy 的数字转成普通数字再存。"""
+    return v.item() if hasattr(v, "item") else str(v)
 
 
 class QuoteStore:
@@ -34,6 +41,28 @@ class QuoteStore:
                                                       "fee": r["fee"], "cap": r.get("cap")} for r in rows])
         return len(rows)
 
+    # ---------------------------------------------------------- 算好的结果
+    def load_result(self, date: str) -> tuple[str, dict] | None:
+        """这个报价日上次算好的结果：(当时的版本, 结果)。没算过返回 None。"""
+        with self.engine.connect() as conn:
+            r = conn.execute(select(quote_results.c.key, quote_results.c.body).where(quote_results.c.date == date)).first()
+        return (r.key, json.loads(gzip.decompress(r.body))) if r else None
+
+    def save_result(self, date: str, key: str, data: dict) -> None:
+        body = gzip.compress(json.dumps(data, ensure_ascii=False, separators=(",", ":"), default=_plain).encode("utf-8"), 5)
+        with self.engine.begin() as conn:
+            conn.execute(delete(quote_results).where(quote_results.c.date == date))
+            conn.execute(insert(quote_results).values(date=date, key=key[:600], body=body, created_at=_now()))
+
+    def atm_fees(self, dates: list[str]) -> pd.DataFrame:
+        """只取个股平值 1 / 3 个月的报价（算“整体贵贱走势”用，比整份读快得多）。"""
+        q = select(option_quotes.c.date, option_quotes.c.broker, option_quotes.c.kind, option_quotes.c.strike, option_quotes.c.tenor,
+                   option_quotes.c.fee).where(option_quotes.c.date.in_(dates), option_quotes.c.strike == 100, option_quotes.c.kind == "stock",
+                                              option_quotes.c.tenor.in_([1, 3]))
+        with self.engine.connect() as conn:
+            rows = conn.execute(q).all()
+        return pd.DataFrame([tuple(r) for r in rows], columns=["date", "broker", "kind", "strike", "tenor", "fee"])
+
     def save_caps(self, date: str, broker: str, caps: dict[str, float]) -> int:
         """一家券商一天的额度表整份覆盖。"""
         with self.engine.begin() as conn:
@@ -50,6 +79,8 @@ class QuoteStore:
 
     def remove(self, date: str, broker: str) -> bool:
         with self.engine.begin() as conn:
+            if not conn.execute(select(func.count()).select_from(quote_days).where(quote_days.c.date == date, quote_days.c.broker != broker)).scalar():
+                conn.execute(delete(quote_results).where(quote_results.c.date == date))     # 这天最后一家也删了：结果不留
             conn.execute(delete(quote_caps).where(quote_caps.c.date == date, quote_caps.c.broker == broker))
             conn.execute(delete(option_quotes).where(option_quotes.c.date == date, option_quotes.c.broker == broker))
             return conn.execute(delete(quote_days).where(quote_days.c.date == date, quote_days.c.broker == broker)).rowcount > 0
@@ -119,7 +150,7 @@ class QuoteStore:
             rows = conn.execute(q).all()
             caps = conn.execute(c).all()
         has = self.cap_days()
-        df = pd.DataFrame([r._mapping for r in rows], columns=["date", "broker", "code", "name", "kind", "strike", "tenor", "fee", "cap"])
+        df = pd.DataFrame([tuple(r) for r in rows], columns=["date", "broker", "code", "name", "kind", "strike", "tenor", "fee", "cap"])
         # quota：额度表里的额度（万元）。这家这天传过额度表、但这只票不在表里 → 0（没有额度）；没传过额度表 → 空
         by = {(r.date, r.broker, r.code): r.cap for r in caps}
         df["quota"] = [by.get((d, b, k), 0.0) if (d, b) in has else None for d, b, k in zip(df.date, df.broker, df.code)]

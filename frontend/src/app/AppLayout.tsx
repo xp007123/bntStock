@@ -13,7 +13,7 @@ const GROUPS: { title: string; items: Item[] }[] = [
   { title: '', items: [
     { to: '/picks', label: '选股', icon: Zap, match: p => p.startsWith('/picks') || p.startsWith('/patterns') || p.startsWith('/records') },
     { to: '/', label: '问小四', icon: MessageCircle, match: p => p === '/' || p.startsWith('/ask') || p.startsWith('/rooms') || p.startsWith('/personas') },
-    { to: '/watch', label: '行情', icon: CandlestickChart, match: p => p.startsWith('/watch') || p.startsWith('/stocks') || p.startsWith('/market') },
+    { to: '/market', label: '行情', icon: CandlestickChart, match: p => p.startsWith('/watch') || p.startsWith('/stocks') || p.startsWith('/market') },
     { to: '/me', label: '我的', icon: UserRound, match: p => p.startsWith('/me') || p.startsWith('/judgments') },
   ] },
 ]

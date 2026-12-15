@@ -1,31 +1,24 @@
 .market { display: flex; flex-direction: column; gap: 20px; }
-.index-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
-.index-card {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 4px;
-  border: 1px solid var(--line);
-  background: var(--surface);
-  border-radius: var(--r-lg);
-  padding: 14px 18px 16px;
-  text-align: left;
-  box-shadow: var(--shadow);
-  transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease), transform var(--t-fast) var(--ease), box-shadow var(--t-fast) var(--ease);
-}
-.index-card:hover { border-color: var(--line-strong); transform: translateY(-1px); }
-.index-card span { font-size: 12px; font-weight: 500; color: var(--muted); }
-.index-card b { font-size: 22px; font-weight: 600; line-height: 1.25; color: var(--ink); }
-/* 选中：墨黑卡。涨跌标签保持红绿浅底，在深色上一样能看清 */
-.index-card.on { background: var(--ink); border-color: var(--ink); box-shadow: var(--lift); }
-.index-card.on span { color: var(--on-night-muted); }
-.index-card.on b { color: var(--on-night); }
+
+/* 主要指数：一排小条，不抢“今天的情绪”的位置 */
+.idx-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.idx-chip { display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 12px; border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--surface); cursor: pointer; transition: border-color var(--t-fast) var(--ease), background var(--t-fast) var(--ease); }
+.idx-chip span { font-size: 13px; color: var(--ink-2); }
+.idx-chip em { font-style: normal; font-size: 13px; font-weight: 600; }
+.idx-chip:hover { border-color: var(--line-strong); }
+.idx-chip.on { border-color: var(--ink); background: var(--bg-deep); }
+.idx-chip.on span { color: var(--ink); font-weight: 600; }
+.idx-chart { margin-top: 16px; padding-top: 14px; border-top: 1px solid var(--line); }
+.idx-chart-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 8px; }
+.idx-chart-head > span:first-child { display: inline-flex; align-items: baseline; gap: 10px; }
+.idx-chart-head b { font: 600 16px/1.2 var(--display); color: var(--ink); }
+.idx-chart-head .muted { font-size: 12px; }
+.idx-chart-act { display: inline-flex; align-items: center; gap: 8px; }
+.idx-close { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--surface); color: var(--muted); cursor: pointer; }
+.idx-close:hover { border-color: var(--ink); color: var(--ink); }
 
 /* ---- 手机端 ---- */
 @media (max-width: 760px) {
   .market { gap: 14px; }
-  .index-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
-  .index-card { padding: 12px 14px; border-radius: 18px; }
-  .index-card b { font-size: 20px; }
-  .market .kline > div[role='img'] { height: 300px !important; }
+  .market .kline > div[role='img'] { height: 280px !important; }
 }

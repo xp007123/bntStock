@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom'
-import { ArrowRight, CalendarDays, CandlestickChart, ChevronLeft, ChevronRight, MessagesSquare, Share2 } from 'lucide-react'
+import { ArrowRight, CandlestickChart, MessagesSquare, Share2 } from 'lucide-react'
 import { type PickItem, usePersonas, usePickDay, usePickStrategies } from '../../api/client'
 import LineupPicker from '../rooms/LineupPicker'
 import SubNav, { PICK_TABS } from '../../components/SubNav'
+import DatePicker from '../../components/DatePicker'
 import { displayCode, fmtPct, trendClass } from '../../lib/format'
 import PickShareCard from './PickShareCard'
 import StrategyHead from './StrategyHead'
@@ -27,10 +28,7 @@ export default function PicksPage() {
   const d = day.data
   const meta = strategies.data?.items.find(s => s.id === STRATEGY)
   const head = meta?.highlights ?? []
-  const idx = d?.date ? d.days.indexOf(d.date) : -1
   const go = (to: string | undefined) => to && setParams(to === d?.days[d.days.length - 1] ? {} : { date: to })
-  // 选了一个没有名单的日子（周末、节假日）：跳到它之前最近的一份
-  const pickDate = (v: string) => { if (d && v) go([...d.days].reverse().find(x => x <= v) ?? d.days[0]) }
   const sim = meta?.record === 'sim'           // 趋势之王这类中线名单：不讲当天，讲入选之后
   const sealed = d?.items.filter(i => i.sealed).length ?? 0
   const openItems = d?.items.filter(i => !i.no_open) ?? []
@@ -76,13 +74,7 @@ export default function PicksPage() {
       <section className="card pk-list fade-in">
         <div className="pk-bar">
           <div className="pk-date">
-            <button className="btn" disabled={idx <= 0} onClick={() => go(d?.days[idx - 1])} aria-label="前一个交易日"><ChevronLeft size={16} /></button>
-            <label className="pk-pick" title="选日期">
-              <b className="num">{d?.date ?? '—'}</b><CalendarDays size={15} />
-              <input type="date" aria-label="选日期" value={d?.date ?? ''} min={d?.days[0]} max={d?.days[d.days.length - 1]}
-                     onClick={e => { try { e.currentTarget.showPicker() } catch { /* 老浏览器：用它自带的方式 */ } }} onChange={e => pickDate(e.target.value)} />
-            </label>
-            <button className="btn" disabled={!d || idx < 0 || idx >= d.days.length - 1} onClick={() => go(d?.days[idx + 1])} aria-label="后一个交易日"><ChevronRight size={16} /></button>
+            <DatePicker align="left" value={d?.date} days={d?.days ?? []} onChange={go} />
             {d?.is_today && <span className="tag night">今天</span>}
           </div>
           {d && d.items.length > 0 && sim ? (
