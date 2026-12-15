@@ -283,26 +283,37 @@ def breadth_text(v: float | None) -> str:
     return "" if v is None else "普涨" if v >= 0.8 else "多数行业在涨" if v >= 0.6 else "涨跌各半，各走各的" if v > 0.4 else "多数行业在跌" if v > 0.2 else "普跌"
 
 
+def _tilt(v: float, full: float) -> float:
+    return float(max(-1.0, min(1.0, v / full)))
+
+
 def angle_lines(a: dict, when: str = "今天") -> list[dict]:
+    """每一行：label / say（一句话）/ detail（完整说明）给人读；value（短数值）、pos（在历史里的位置 0–1）、
+    tilt（偏向 −1…1，0 是中间）、ends（两头各代表什么）给页面画图。"""
     lines = []
     if v := a.get("volume"):
         word = "明显放量" if v["vs20"] >= 0.2 else "放量" if v["vs20"] >= 0.08 else "明显缩量" if v["vs20"] <= -0.2 else "缩量" if v["vs20"] <= -0.08 else "量能和前些天差不多"
-        lines.append({"key": "volume", "label": "量能", "say": word, "detail": f"成交 {v['amount'] / 1e8:,.0f} 亿，比前 20 天平均{'多' if v['vs20'] >= 0 else '少'} {abs(v['vs20']) * 100:.0f}%"})
+        lines.append({"key": "volume", "label": "量能", "say": word, "detail": f"成交 {v['amount'] / 1e8:,.0f} 亿，比前 20 天平均{'多' if v['vs20'] >= 0 else '少'} {abs(v['vs20']) * 100:.0f}%",
+                      "value": f"{v['amount'] / 1e12:.2f} 万亿", "tilt": _tilt(v["vs20"], 0.4), "ends": ["缩量", "放量"]})
     if v := a.get("margin"):
         word = "杠杆资金在加仓" if v["chg5"] >= 0.01 else "杠杆资金在撤" if v["chg5"] <= -0.01 else "杠杆资金没怎么动"
-        lines.append({"key": "margin", "label": "融资", "say": word, "detail": f"融资余额 {v['balance']:,.0f} 亿，5 个交易日{'增' if v['chg5'] >= 0 else '减'} {abs(v['chg5']) * 100:.1f}%（截至上一个交易日）"})
+        lines.append({"key": "margin", "label": "融资", "say": word, "detail": f"融资余额 {v['balance']:,.0f} 亿，5 个交易日{'增' if v['chg5'] >= 0 else '减'} {abs(v['chg5']) * 100:.1f}%（截至上一个交易日）",
+                      "value": f"5 日 {v['chg5'] * 100:+.1f}%", "tilt": _tilt(v["chg5"], 0.05), "ends": ["在撤", "在加"]})
     if v := a.get("basis"):
         p = v.get("pos")
         word = "对冲的人比平时急" if p is not None and p <= 0.2 else "对冲的人比平时松" if p is not None and p >= 0.8 else "对冲情绪平常"
         lines.append({"key": "basis", "label": "A 股自己的恐慌", "say": word,
-                      "detail": f"沪深 300 期货比现货{'低' if v['value'] < 0 else '高'} {abs(v['value']) * 100:.2f}%" + (f"，比过去一年 {p * 100:.0f}% 的日子高" if p is not None else "") + "（分红季天然偏低）"})
+                      "detail": f"沪深 300 期货比现货{'低' if v['value'] < 0 else '高'} {abs(v['value']) * 100:.2f}%" + (f"，比过去一年 {p * 100:.0f}% 的日子高" if p is not None else "") + "（分红季天然偏低）",
+                      "value": f"{v['value'] * 100:+.2f}%", "pos": None if p is None else 1 - p, "ends": ["松", "急"]})
     if v := a.get("vix"):
         lines.append({"key": "vix", "label": "外面的恐慌（参考）", "say": "美股恐慌指数偏高" if v["value"] >= 25 else "美股恐慌指数偏低" if v["value"] < 15 else "美股恐慌指数平常",
-                      "detail": f"隔夜 VIX {v['value']:.1f}，{'升' if v['chg'] >= 0 else '降'} {abs(v['chg']) * 100:.0f}%。它和 A 股短线情绪的关系历来不强"})
+                      "detail": f"隔夜 VIX {v['value']:.1f}，{'升' if v['chg'] >= 0 else '降'} {abs(v['chg']) * 100:.0f}%。它和 A 股短线情绪的关系历来不强",
+                      "value": f"VIX {v['value']:.1f}", "pos": v.get("pos"), "ends": ["平静", "恐慌"]})
     if v := a.get("style"):
         word = f"{when}小票更强" if v["today"] >= 0.003 else f"{when}大票更强" if v["today"] <= -0.003 else f"{when}大票小票差不多"
         lines.append({"key": "style", "label": "风格", "say": word,
-                      "detail": f"中证 1000 比沪深 300 {when}{'多' if v['today'] >= 0 else '少'}涨 {abs(v['today']) * 100:.2f} 个百分点，近 5 天{'多' if v['week'] >= 0 else '少'} {abs(v['week']) * 100:.1f} 个"})
+                      "detail": f"中证 1000 比沪深 300 {when}{'多' if v['today'] >= 0 else '少'}涨 {abs(v['today']) * 100:.2f} 个百分点，近 5 天{'多' if v['week'] >= 0 else '少'} {abs(v['week']) * 100:.1f} 个",
+                      "value": f"{v['today'] * 100:+.2f} 个点", "tilt": _tilt(v["today"], 0.03), "ends": ["大票强", "小票强"]})
     return lines
 
 
@@ -357,22 +368,26 @@ def money_lines(mo: dict) -> tuple[str | None, list[dict]]:
         p = v["pos"]
         say = "银行间的钱很松" if p is not None and p <= 0.2 else "银行间的钱偏紧" if p is not None and p >= 0.8 else "银行间的钱不松不紧"
         word = "钱松" if p is not None and p <= 0.2 else "钱紧" if p is not None and p >= 0.8 else "钱不松不紧"
-        lines.append({"key": "liquidity", "label": "银行间的钱", "say": say, "detail": f"DR007（银行之间借 7 天钱的利率）近 20 天平均 {v['dr007']:.2f}%{_pct(p)}（2015 年以来）"})
+        lines.append({"key": "liquidity", "label": "银行间的钱", "say": say, "detail": f"DR007（银行之间借 7 天钱的利率）近 20 天平均 {v['dr007']:.2f}%{_pct(p)}（2015 年以来）",
+                      "value": f"{v['dr007']:.2f}%", "pos": None if p is None else 1 - p, "ends": ["紧", "松"]})
     if v := mo.get("equity"):
         p = v["pos"]
         say = "拿股票比拿国债划算得多" if p is not None and p >= 0.8 else "拿股票不比拿国债划算" if p is not None and p <= 0.2 else "股票和国债差不多划算"
         lines.append({"key": "equity", "label": "股票和国债比", "say": say,
-                      "detail": f"沪深 300 的股息率 {v['dy']:.2f}%，10 年国债 {v['bond']:.2f}%，差 {v['gap']:+.2f} 个百分点{_pct(p)}（2007 年以来）。利率一路走低，这几年一直偏高"})
+                      "detail": f"沪深 300 的股息率 {v['dy']:.2f}%，10 年国债 {v['bond']:.2f}%，差 {v['gap']:+.2f} 个百分点{_pct(p)}（2007 年以来）。利率一路走低，这几年一直偏高",
+                      "value": f"{v['gap']:+.2f} 个点", "pos": p, "ends": ["国债划算", "股票划算"]})
     if v := mo.get("credit"):
         p = v["pos"]
         say = "债市对企业违约很不担心" if p is not None and p <= 0.2 else "债市对企业违约比较担心" if p is not None and p >= 0.8 else "债市对企业违约不算担心"
-        lines.append({"key": "credit", "label": "信用利差", "say": say, "detail": f"AAA 企业 1 年期票据比 1 年国债多 {v['spread'] * 100:.0f} 个基点{_pct(p)}（2007 年以来）"})
+        lines.append({"key": "credit", "label": "信用利差", "say": say, "detail": f"AAA 企业 1 年期票据比 1 年国债多 {v['spread'] * 100:.0f} 个基点{_pct(p)}（2007 年以来）",
+                      "value": f"{v['spread'] * 100:.0f} 个基点", "pos": p, "ends": ["不担心", "担心"]})
     if v := mo.get("term"):
         p = v["pos"]
-        say = "长短期利率挨得很近，债市对经济预期平淡" if p is not None and p <= 0.2 else "长期利率明显高于短期，债市预期经济在变好" if p is not None and p >= 0.8 else "长短期利率差距正常"
+        say = "债市对经济预期平淡" if p is not None and p <= 0.2 else "债市预期经济在变好" if p is not None and p >= 0.8 else "长短期利率差距正常"
         chg = v.get("chg60")
         lines.append({"key": "term", "label": "长短端", "say": say,
-                      "detail": f"10 年国债比 1 年多 {v['spread'] * 100:.0f} 个基点{_pct(p)}" + (f"；10 年国债近 3 个月{'涨' if chg >= 0 else '跌'}了 {abs(chg) * 100:.0f} 个基点" if chg is not None else "")})
+                      "detail": f"10 年国债比 1 年多 {v['spread'] * 100:.0f} 个基点{_pct(p)}" + (f"；10 年国债近 3 个月{'涨' if chg >= 0 else '跌'}了 {abs(chg) * 100:.0f} 个基点" if chg is not None else ""),
+                      "value": f"{v['spread'] * 100:.0f} 个基点", "pos": p, "ends": ["预期平淡", "预期变好"]})
     return word, lines
 
 

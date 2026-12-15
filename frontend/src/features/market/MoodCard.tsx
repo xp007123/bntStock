@@ -1,15 +1,15 @@
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
-import { type Mood, type MoodState, useMood } from '../../api/client'
+import { type Mood, type MoodLine, type MoodState, useMood } from '../../api/client'
 import DatePicker from '../../components/DatePicker'
 import { fmtPct, trendClass } from '../../lib/format'
 import './mood.css'
 
 const pct = (v: number | null | undefined, d = 0) => (v == null ? '—' : `${(v * 100).toFixed(d)}%`)
 export const MOOD_NAMES: Record<MoodState, string> = { hot: '亢奋', split: '分歧', ebb: '退潮', ice: '冰点', quiet: '冷清', normal: '平常' }
-const BREADTH = (v: number) => (v >= 0.8 ? '普涨' : v >= 0.6 ? '多数行业在涨' : v > 0.4 ? '涨跌各半' : v > 0.2 ? '多数行业在跌' : '普跌')
+const BREADTH = (v: number) => (v >= 0.8 ? '普涨' : v >= 0.6 ? '多数在涨' : v > 0.4 ? '涨跌各半' : v > 0.2 ? '多数在跌' : '普跌')
 
-/** 一根表：在过去一年里排在什么位置（0–100）。赚钱用红，亏钱用绿，和涨跌同一套颜色。 */
+/** 一根表：在过去一年里排在什么位置（0–100）。赚钱用红，亏钱用绿，和涨跌同一套颜色。群聊里的情绪卡也用它。 */
 export function Gauge({ label, value, kind }: { label: string; value: number | null; kind: 'earn' | 'lose' }) {
   return (
     <div className={`mood-gauge ${kind}`}>
@@ -21,120 +21,208 @@ export function Gauge({ label, value, kind }: { label: string; value: number | n
 }
 
 /**
- * 今天的情绪：收盘后的复盘，四个角度——短线情绪、板块、钱和恐慌、风格。
- * 数字全部来自引擎；最上面那句话是规则拼的，不是模型写的。只描述，不当信号。
+ * 情绪地图：横轴赚钱效应、纵轴亏钱效应（都是 0–100）。四个角就是四种状态，中间是平常。
+ * 大点是这一天，拖在后面的小点是之前几天——一眼看出情绪往哪边走。
+ */
+function MoodMap({ trail }: { trail: { date: string; earn: number | null; lose: number | null }[] }) {
+  const S = 176, P = 10, W = S - P * 2
+  const pts = trail.filter(t => t.earn != null && t.lose != null).map(t => ({ x: P + (t.earn! / 100) * W, y: P + (1 - t.lose! / 100) * W, date: t.date }))
+  const now = pts[pts.length - 1]
+  const at = (v: number) => P + (v / 100) * W
+  return (
+    <svg className="mx-map" viewBox={`0 0 ${S} ${S}`} role="img" aria-label="情绪地图：越靠右赚钱效应越强，越靠上亏钱效应越强">
+      <rect x={P} y={P} width={W} height={W} rx="10" className="frame" />
+      <line x1={at(40)} y1={P} x2={at(40)} y2={S - P} /><line x1={at(60)} y1={P} x2={at(60)} y2={S - P} />
+      <line x1={P} y1={at(40)} x2={S - P} y2={at(40)} /><line x1={P} y1={at(60)} x2={S - P} y2={at(60)} />
+      <text x={P + 8} y={P + 16}>退潮</text><text x={S - P - 8} y={P + 16} textAnchor="end">分歧</text>
+      <text x={P + 8} y={S - P - 8}>冷清</text><text x={S - P - 8} y={S - P - 8} textAnchor="end">亢奋</text>
+      {pts.length > 1 && <polyline points={pts.map(p => `${p.x},${p.y}`).join(' ')} className="trail" />}
+      {pts.slice(0, -1).map((p, i) => <circle key={p.date} cx={p.x} cy={p.y} r="3" className="past" style={{ opacity: 0.25 + 0.5 * ((i + 1) / pts.length) }}><title>{p.date.slice(5)}</title></circle>)}
+      {now && <><circle cx={now.x} cy={now.y} r="9" className="halo" /><circle cx={now.x} cy={now.y} r="5" className="now" /></>}
+    </svg>
+  )
+}
+
+/** 一行“在哪个位置”：左边是什么、结论一句话；中间一根轨道（pos 画圆点，tilt 从中间往一边伸）；右边是数。说明放在悬停提示里。 */
+function Meter({ line }: { line: MoodLine }) {
+  const hasPos = line.pos != null, hasTilt = line.tilt != null
+  return (
+    <li className="mx-meter" title={line.detail}>
+      <div className="what"><small>{line.label}</small><b>{line.say}</b></div>
+      {hasPos || hasTilt ? (
+        <div className="rail">
+          <div className={`track ${hasTilt ? 'tilt' : ''}`} aria-hidden="true">
+            {hasPos && <i className="dot" style={{ left: `${Math.max(0, Math.min(1, line.pos!)) * 100}%` }} />}
+            {hasTilt && <i className="bar" style={line.tilt! >= 0 ? { left: '50%', width: `${line.tilt! * 50}%` } : { right: '50%', width: `${-line.tilt! * 50}%` }} />}
+          </div>
+          {line.ends && <div className="ends"><span>{line.ends[0]}</span><span>{line.ends[1]}</span></div>}
+        </div>
+      ) : <small className="plain">{line.detail}</small>}
+      {line.value && <span className="val num">{line.value}</span>}
+    </li>
+  )
+}
+
+/**
+ * 今天的情绪：收盘后的复盘。先结论（墨黑主卡：状态、一句话、情绪地图、六个数），再证据（节奏、梯队、题材、环境）。
+ * 数字全部来自引擎；那句话是规则拼的，不是模型写的。只描述，不当信号。口径说明收在最下面。
  */
 export default function MoodCard() {
   const [date, setDate] = useState<string | undefined>(undefined)     // 不选就是最新一天
   const q = useMood(date)
   const d: Mood | undefined = q.data
-  if (q.isLoading) return <section className="card mood"><div className="card-title"><span>今天的情绪</span></div><p className="muted">正在复盘（第一次要算几秒）…</p></section>
+  if (q.isLoading) return <section className="card"><div className="card-title"><span>今天的情绪</span></div><p className="muted">正在复盘（第一次要算几秒）…</p></section>
   if (q.isError || !d) return null
   const f = d.facts
   const th = d.themes
   const days = d.available?.length ? d.available : d.strip.map(s => s.date)
   const pick = (v: string) => setDate(v === d.latest ? undefined : v)
-  const stripGo = (i: number) => { const s = d.strip[i]; if (s) pick(s.date) }
   const when = d.is_latest ? '今天' : '当天'
   const levels = Object.entries(d.ladder.levels).map(([k, v]) => [Number(k), v] as const).sort((a, b) => b[0] - a[0])
-  return (
-    <section className="card mood fade-in">
-      <div className="card-title">
-        <span>{d.is_latest ? '今天的情绪' : `${d.date.slice(5)} 的情绪`}{d.state && <em className={`mood-state ${d.state}`}>{MOOD_NAMES[d.state]}</em>}</span>
-        <span className="mood-nav">
-          <DatePicker size="sm" value={date && days.includes(date) ? date : d.date} days={days} busy={q.isPlaceholderData} onChange={pick} />
-          {!d.is_latest && <button type="button" className="back" onClick={() => setDate(undefined)}>回到最新</button>}
-          <span className="muted">收盘后的复盘 · 只是描述，不是信号</span>
-        </span>
-      </div>
-      <p className="mood-say">{d.summary}</p>
+  const here = d.strip.findIndex(s => s.date === d.date)
+  const trail = here >= 0 ? d.strip.slice(Math.max(0, here - 3), here + 1) : [{ date: d.date, earn: d.earn, lose: d.lose }]
+  const [head, ...rest] = d.summary.replace(/。$/, '').split('；')
+  const peak = Math.max(1, ...d.strip.map(s => Math.max(s.zt, s.dt)))
+  const h = (n: number) => `${Math.max(n > 0 ? 6 : 0, Math.sqrt(n / peak) * 100)}%`
+  const topZt = Math.max(1, ...(th?.concepts ?? []).map(c => c.zt))
+  const stats: [string, string, string?][] = [
+    ['涨停', String(f.zt), 'up'], ['跌停', String(f.dt), 'down'], ['炸板率', pct(f.bomb)],
+    [`昨天涨停的${when}`, fmtPct(f.relay, 1), trendClass(f.relay)], ['晋级率', pct(f.promo)], ['大面率', pct(f.burn)],
+  ]
 
-      <div className="mood-grid">
-        <div className="mood-block">
-          <h3>短线情绪</h3>
-          <Gauge label="赚钱效应" value={d.earn} kind="earn" />
-          <Gauge label="亏钱效应" value={d.lose} kind="lose" />
-          <p className="mood-foot">两个数是 0–100：和过去一年的每一天比，今天排在什么位置。涨停、跌停不含 ST、北交所和上市不满一个半月的新股。</p>
-          <div className="mood-facts">
-            <span>涨停 <b className="num up">{f.zt}</b></span>
-            <span>跌停 <b className="num down">{f.dt}</b></span>
-            <span>炸板率 <b className="num">{pct(f.bomb)}</b></span>
-            <span>前一天涨停的{when} <b className={`num ${trendClass(f.relay)}`}>{fmtPct(f.relay, 1)}</b></span>
-            <span>晋级率 <b className="num">{pct(f.promo)}</b></span>
-            <span>大面率 <b className="num">{pct(f.burn)}</b></span>
+  return (
+    <div className="mx fade-in">
+      <header className="mx-bar">
+        <div><h1>{d.is_latest ? '今天的情绪' : `${d.date.slice(5)} 的情绪`}</h1><span className="muted">收盘后的复盘 · 只是描述，不是信号</span></div>
+        <div className="mx-nav">
+          {!d.is_latest && <button type="button" className="btn" onClick={() => setDate(undefined)}>回到最新</button>}
+          <DatePicker size="sm" value={date && days.includes(date) ? date : d.date} days={days} busy={q.isPlaceholderData} onChange={pick} />
+        </div>
+      </header>
+
+      {/* 结论：这一屏唯一的墨黑主卡 */}
+      <section className="mx-hero">
+        <div className="say">
+          <span className="label">{d.date.slice(5)} 收盘{d.frozen ? ' · 当天存下的原样' : ''}</span>
+          <h2>{d.state ? MOOD_NAMES[d.state] : '—'}</h2>
+          <p>{head.replace(/^(今天|当天)[^：]*：/, '')}</p>
+          {rest.length > 0 && <ul>{rest.map(r => <li key={r}>{r}</li>)}</ul>}
+        </div>
+        <div className="map">
+          <MoodMap trail={trail} />
+          <div className="two">
+            <div className="earn"><small>赚钱效应</small><b className="num">{d.earn == null ? '—' : Math.round(d.earn)}</b><i><u style={{ width: `${d.earn ?? 0}%` }} /></i></div>
+            <div className="lose"><small>亏钱效应</small><b className="num">{d.lose == null ? '—' : Math.round(d.lose)}</b><i><u style={{ width: `${d.lose ?? 0}%` }} /></i></div>
+            <span>0–100：和过去一年的每一天比</span>
           </div>
         </div>
+        <dl className="stats">
+          {stats.map(([k, v, c]) => <div key={k}><dt>{k}</dt><dd className={`num ${c ?? ''}`}>{v}</dd></div>)}
+        </dl>
+      </section>
 
-        <div className="mood-block">
-          <h3>连板梯队<span className="muted">最高 {d.ladder.height} 板 · 首板 {d.ladder.first} 只</span></h3>
-          {levels.length === 0 ? <p className="muted">{when}没有两连板以上的票。</p> : (
-            <ul className="mood-ladder">
-              {levels.map(([n, count]) => (
-                <li key={n}>
-                  <b className="num">{n} 板</b>
-                  <span>{d.ladder.stocks.filter(s => s.streak === n).map(s => <Link key={s.code} to={`/ask/stock?code=${s.code}`}>{s.name}</Link>)}
-                    {count > d.ladder.stocks.filter(s => s.streak === n).length && <i>等 {count} 只</i>}</span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </div>
-      </div>
-
-      {th && (
-        <div className="mood-block">
-          <h3>板块{th.breadth != null && <span className="muted">{th.groups} 个{th.level}行业里 {pct(th.breadth)} 在涨 · {BREADTH(th.breadth)}</span>}</h3>
-          {th.concepts.length > 0 && (
-            <div className="mood-themes">
-              {th.concepts.map(c => (
-                <div key={c.name}>
-                  <b>{c.name}</b>
-                  <span><em className="num up">{c.zt}</em> 只涨停 / {c.n} 只{c.days >= 2 && <> · 连着 {c.days} 天</>}</span>
-                  {c.also.length > 0 && <small>同一批票还有：{c.also.join('、')}</small>}
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="mood-line">涨停最多的行业：{th.industries.length ? th.industries.map(i => `${i.name} ${i.zt} 只`).join('、') : `${when}没有`}</p>
-          <p className="mood-line">涨得最多：{th.best.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}
-            <i className="sep" />跌得最多：{th.worst.map(i => <span key={i.name}>{i.name} <em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}</p>
-          <p className="mood-foot">题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{th.concepts.length > 0 && th.covered != null && <>上面几个题材盖住了{when} {pct(th.covered)} 的涨停股。</>}{!d.is_latest && !d.frozen && <>这一天没有存下当时的复盘，是用最新的板块归属重算的，题材和当时看到的可能略有出入。</>}{d.frozen && <>这是当天收盘后存下来的原样。</>}</p>
-        </div>
-      )}
-
-      {d.angles.length > 0 && (
-        <div className="mood-block">
-          <h3>钱、恐慌和风格</h3>
-          <ul className="mood-angles">
-            {d.angles.map(a => <li key={a.key}><span>{a.label}</span><b>{a.say}</b><small>{a.detail}</small></li>)}
-          </ul>
-        </div>
-      )}
-
-      {(d.money ?? []).length > 0 && (
-        <div className="mood-block">
-          <h3>钱多不多{d.money_word && <em className="mood-money">{d.money_word}</em>}<span className="muted">这几样一年半载才变，和上面的短线情绪不是一回事</span></h3>
-          <ul className="mood-angles">
-            {d.money!.map(a => <li key={a.key}><span>{a.label}</span><b>{a.say}</b><small>{a.detail}</small></li>)}
-          </ul>
-        </div>
-      )}
-
-      <div className="mood-block">
-        <h3>近 {d.strip.length} 个交易日<span className="muted">点哪一天就回看哪一天 · 情绪变得很快，一种状态通常只持续一两天</span></h3>
-        <div className="mood-strip">
-          {d.strip.map((s, i) => (
-            <button type="button" key={s.date} className={`${s.state ?? 'none'} ${s.date === d.date ? 'on' : ''}`} onClick={() => stripGo(i)} aria-pressed={s.date === d.date}
-              aria-label={`回看 ${s.date.slice(5)}`} title={`${s.date.slice(5)} ${s.state ? MOOD_NAMES[s.state] : '—'} · 涨停 ${s.zt} 跌停 ${s.dt}`} />
+      {/* 节奏：近 30 个交易日，红柱涨停、绿柱跌停，点一根回看那天 */}
+      <section className="card mx-rhythm">
+        <div className="card-title"><span>近 {d.strip.length} 个交易日</span><span className="muted">红柱涨停家数、绿柱跌停家数 · 点一根回看那天</span></div>
+        <div className="cols">
+          {d.strip.map(s => (
+            <button type="button" key={s.date} className={s.date === d.date ? 'on' : ''} onClick={() => pick(s.date)} aria-pressed={s.date === d.date}
+              aria-label={`回看 ${s.date.slice(5)}`} title={`${s.date.slice(5)} ${s.state ? MOOD_NAMES[s.state] : '—'} · 涨停 ${s.zt} 跌停 ${s.dt}`}>
+              <span className="up"><i style={{ height: h(s.zt) }} /></span>
+              <em className={s.state ?? 'none'} />
+              <span className="down"><i style={{ height: h(s.dt) }} /></span>
+            </button>
           ))}
         </div>
-        <div className="mood-legend">{(Object.keys(MOOD_NAMES) as MoodState[]).map(k => <span key={k}><i className={k} />{MOOD_NAMES[k]}</span>)}</div>
+        <div className="legend">
+          {(Object.keys(MOOD_NAMES) as MoodState[]).map(k => <span key={k}><em className={k} />{MOOD_NAMES[k]}</span>)}
+          <span className="tick">{d.strip[0]?.date.slice(5)} → {d.strip[d.strip.length - 1]?.date.slice(5)}</span>
+        </div>
+      </section>
+
+      <div className="mx-two">
+        {/* 连板梯队 */}
+        <section className="card mx-ladder">
+          <div className="card-title"><span>连板梯队</span><span className="muted">最高 {d.ladder.height} 板 · 首板 {d.ladder.first} 只</span></div>
+          {levels.length === 0 ? <p className="muted">{when}没有两连板以上的票。</p> : (
+            <ol>
+              {levels.map(([n, count], i) => {
+                const names = d.ladder.stocks.filter(s => s.streak === n)
+                return (
+                  <li key={n} className={i === 0 ? 'top' : ''}>
+                    <b className="num">{n}<small>板</small></b>
+                    <div>{names.map(s => <Link key={s.code} to={`/ask/stock?code=${s.code}`}>{s.name}</Link>)}{count > names.length && <span>等 {count} 只</span>}</div>
+                  </li>
+                )
+              })}
+            </ol>
+          )}
+        </section>
+
+        {/* 题材和行业 */}
+        {th && (
+          <section className="card mx-themes">
+            <div className="card-title"><span>涨停扎堆在哪</span>{th.concepts.length > 0 && th.covered != null && <span className="muted">这几个题材占了{when}涨停的 {pct(th.covered)}</span>}</div>
+            {th.concepts.length === 0 ? <p className="muted">{when}涨停很分散，没有明显扎堆的题材。</p> : (
+              <ul className="themes">
+                {th.concepts.map(c => (
+                  <li key={c.name} title={c.also.length ? `同一批票还有：${c.also.join('、')}` : undefined}>
+                    <div><b>{c.name}</b>{c.days >= 2 && <span className="tag plain">连 {c.days} 天</span>}{c.also.length > 0 && <small>{c.also.slice(0, 2).join(' · ')}</small>}</div>
+                    <i><u style={{ width: `${(c.zt / topZt) * 100}%` }} /></i>
+                    <em className="num">{c.zt}<small> 只</small></em>
+                  </li>
+                ))}
+              </ul>
+            )}
+            {th.breadth != null && (
+              <div className="breadth" title={`${th.groups} 个${th.level}行业里 ${pct(th.breadth)} 在涨`}>
+                <span>行业</span>
+                <i><u style={{ width: `${th.breadth * 100}%` }} /></i>
+                <b>{BREADTH(th.breadth)}</b><small className="num">{pct(th.breadth)} 在涨</small>
+              </div>
+            )}
+            <div className="movers">
+              <div><small>涨得最多</small>{th.best.map(i => <span key={i.name}>{i.name}<em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}</div>
+              <div><small>跌得最多</small>{th.worst.map(i => <span key={i.name}>{i.name}<em className={`num ${trendClass(i.median)}`}>{fmtPct(i.median, 1)}</em></span>)}</div>
+            </div>
+          </section>
+        )}
       </div>
 
-      {d.state && d.after.n >= 20 && d.after.burn != null && d.after.base_burn != null && (
-        <p className="mood-after">说句实话：过去三年“{MOOD_NAMES[d.state]}”出现过 {d.after.n} 天，第二天昨日涨停的票里吃大面的平均占 <b className="num">{pct(d.after.burn)}</b>，平时是 <b className="num">{pct(d.after.base_burn)}</b>
-          {Math.abs(d.after.burn - d.after.base_burn) < 0.02 ? '，差别不大——这块只帮你看清今天，别拿它猜第二天。' : '。亏钱那一面有点惯性，赚钱那一面基本没有。'}</p>
+      {/* 环境：今天的钱和恐慌 + 一年半载才变的“钱多不多” */}
+      {(d.angles.length > 0 || (d.money ?? []).length > 0) && (
+        <div className="mx-two">
+          {d.angles.length > 0 && (
+            <section className="card mx-env">
+              <div className="card-title"><span>{when}的钱和恐慌</span><span className="muted">鼠标停在一行上看具体数字</span></div>
+              <ul>{d.angles.map(a => <Meter key={a.key} line={a} />)}</ul>
+            </section>
+          )}
+          {(d.money ?? []).length > 0 && (
+            <section className="card mx-env">
+              <div className="card-title"><span>钱多不多{d.money_word && <em className="tag night">{d.money_word}</em>}</span><span className="muted">一年半载才变 · 圆点是在历史里的位置</span></div>
+              <ul>{d.money!.map(a => <Meter key={a.key} line={a} />)}</ul>
+            </section>
+          )}
+        </div>
       )}
-    </section>
+
+      {/* 实话和口径：收起来，想看再展开 */}
+      <footer className="mx-foot">
+        {d.state && d.after.n >= 20 && d.after.burn != null && d.after.base_burn != null && (
+          <p>说句实话：过去三年“{MOOD_NAMES[d.state]}”出现过 {d.after.n} 天，第二天吃大面的平均占 <b className="num">{pct(d.after.burn)}</b>，平时 <b className="num">{pct(d.after.base_burn)}</b>
+            {Math.abs(d.after.burn - d.after.base_burn) < 0.02 ? '，差别不大。这页只帮你看清今天，别拿它猜第二天。' : '。亏钱那一面有点惯性，赚钱那一面基本没有。'}</p>
+        )}
+        <details>
+          <summary>这些数怎么算的</summary>
+          <ul>
+            <li>赚钱效应、亏钱效应是 0–100：和过去一年的每一天比，{when}排在什么位置。涨停、跌停不含 ST、北交所和上市不满一个半月的新股。</li>
+            <li>炸板 = 当天最高价到过涨停价、收盘没封住。大面 = 昨天涨停、今天跌超 5%。</li>
+            {th && <li>题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{!d.is_latest && !d.frozen && '这一天没有存下当时的复盘，是用最新的板块归属重算的，题材和当时看到的可能略有出入。'}{d.frozen && '这是当天收盘后存下来的原样。'}</li>}
+            <li>轨道上的圆点是在历史里的位置（越靠右越接近右边那个词）；从中间伸出去的短条是偏向哪一边。美国 VIX 和 A 股短线情绪的关系历来不强，只当参考；期货贴水在分红季天然偏低。</li>
+          </ul>
+        </details>
+      </footer>
+    </div>
   )
 }

@@ -381,9 +381,11 @@ export const useMethods = () =>
 
 export type MoodState = 'hot' | 'split' | 'ebb' | 'ice' | 'quiet' | 'normal'
 export type MoodBoard = { name: string; zt: number; n: number; median: number }
+/** 一行判断：say / detail 给人读；value 短数值、pos 在历史里的位置（0–1）、tilt 偏向（−1…1）、ends 轨道两头各是什么，给页面画图。老快照里没有后四样。 */
+export type MoodLine = { key: string; label: string; say: string; detail: string; value?: string; pos?: number | null; tilt?: number | null; ends?: [string, string] }
 export type Mood = {
   date: string; latest: string; is_latest: boolean; frozen: boolean; available: string[]
-  money_word?: string | null; money?: { key: string; label: string; say: string; detail: string }[]
+  money_word?: string | null; money?: MoodLine[]
   state: MoodState | null; state_name: string | null; summary: string; earn: number | null; lose: number | null
   facts: { zt: number; dt: number; bomb: number | null; relay: number | null; promo: number | null; burn: number | null; up: number; n: number; median: number | null }
   ladder: { height: number; first: number; levels: Record<string, number>; stocks: { code: string; name: string; streak: number }[] }
@@ -391,7 +393,7 @@ export type Mood = {
     level: string; concepts: (MoodBoard & { also: string[]; days: number })[]; covered?: number | null
     industries: MoodBoard[]; breadth: number | null; groups: number; best: MoodBoard[]; worst: MoodBoard[]
   } | null
-  angles: { key: string; label: string; say: string; detail: string }[]
+  angles: MoodLine[]
   after: { n: number; burn: number | null; base_burn: number | null; relay: number | null; base_relay: number | null }
   strip: { date: string; state: MoodState | null; earn: number | null; lose: number | null; zt: number; dt: number }[]
 }

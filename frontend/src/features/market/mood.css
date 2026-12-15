@@ -1,75 +1,161 @@
-/* 今天的情绪：一句话 + 四个角度。赚钱用红、亏钱用绿（和涨跌同一套）；橙色不参与 */
-.mood { display: flex; flex-direction: column; gap: 18px; }
-.mood .card-title { margin-bottom: 0; }
-.mood-state { margin-left: 10px; font-style: normal; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: var(--r-pill); background: var(--bg-deep); color: var(--ink-2); }
-.mood-state.hot { background: var(--up-soft); color: var(--up); }
-.mood-state.ebb, .mood-state.ice { background: var(--down-soft); color: var(--down); }
-.mood-say { font-size: 17px; line-height: 1.7; font-weight: 500; color: var(--ink); }
-.mood-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 14px; }
-.mood-block { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: var(--r); background: var(--bg); border: 1px solid var(--line); min-width: 0; }
-.mood-block h3 { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 12px; font-size: 13px; font-weight: 600; color: var(--ink-2); }
-.mood-block h3 .muted { font-size: 12px; font-weight: 400; }
-.mood-foot { font-size: 12px; line-height: 1.6; color: var(--muted); }
+/* 今天的情绪（大盘页）。先结论后证据：一张墨黑主卡 + 几张白卡；数字尽量画成图形，说明收到最下面。
+   赚钱用红、亏钱用绿（和涨跌同一套）；橙色不参与。字号只用规范里的：12 / 13 / 14 / 15 / 17 / 20 / 28 / 42。 */
+.mx { display: flex; flex-direction: column; gap: 20px; }
+.mx em { font-style: normal; }
+.mx .up { color: var(--up); }
+.mx .down { color: var(--down); }
 
+.mx-bar { display: flex; align-items: flex-end; justify-content: space-between; flex-wrap: wrap; gap: 12px 20px; }
+.mx-bar h1 { font-size: 28px; font-weight: 600; line-height: 1.3; color: var(--ink); }
+.mx-bar .muted { font-size: 13px; }
+.mx-nav { display: inline-flex; align-items: center; gap: 10px; }
+
+/* ---- 墨黑主卡：状态、一句话、情绪地图、六个数 */
+.mx-hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 28px 48px; align-items: center; padding: 32px 36px 28px; border-radius: var(--r-xl);
+  background: var(--ember), var(--night); color: var(--on-night); box-shadow: var(--lift); overflow: hidden;
+  --up-night: #ff6b7e; --down-night: #4fd3a0; }   /* 深色底上的红绿，和结论卡 Verdict 用的是同一对 */
+.mx-hero .say { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.mx-hero .label { font-size: 13px; font-weight: 500; letter-spacing: .06em; color: var(--on-night-muted); }
+.mx-hero h2 { font-size: 42px; font-weight: 600; line-height: 1.15; letter-spacing: .02em; color: var(--on-night); }
+.mx-hero .say p { font-size: 20px; font-weight: 600; line-height: 1.6; color: var(--on-night); }
+.mx-hero .say ul { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.mx-hero .say li { position: relative; padding-left: 16px; font-size: 14px; line-height: 1.65; color: var(--on-night-muted); }
+.mx-hero .say li::before { content: ''; position: absolute; left: 0; top: .72em; width: 6px; height: 6px; border-radius: 50%; background: var(--on-night-line); }
+
+.mx-hero .map { display: flex; align-items: center; gap: 24px; }
+.mx-map { width: 200px; height: 200px; flex: none; }
+.mx-map .frame { fill: var(--on-night-line); opacity: .45; }
+.mx-map line { stroke: var(--on-night-line); stroke-width: 1; stroke-dasharray: 2 4; }
+.mx-map text { font-size: 12px; fill: var(--on-night-muted); }
+.mx-map .trail { fill: none; stroke: var(--on-night-muted); stroke-width: 1; stroke-linejoin: round; stroke-dasharray: 1 3; opacity: .7; }
+.mx-map .past { fill: var(--on-night); }
+.mx-map .halo { fill: var(--on-night); opacity: .18; }
+.mx-map .now { fill: var(--on-night); }
+.mx-hero .two { display: flex; flex-direction: column; gap: 14px; width: 148px; }
+.mx-hero .two > div { display: grid; grid-template-columns: 1fr auto; align-items: baseline; gap: 4px 8px; }
+.mx-hero .two small { font-size: 13px; color: var(--on-night-muted); }
+.mx-hero .two b { font-size: 28px; font-weight: 600; line-height: 1; color: var(--on-night); }
+.mx-hero .two i { grid-column: 1 / -1; display: block; height: 6px; border-radius: var(--r-pill); background: var(--on-night-line); overflow: hidden; }
+.mx-hero .two u { display: block; height: 100%; border-radius: var(--r-pill); transition: width var(--t) var(--ease); }
+.mx-hero .two .earn u { background: var(--up-night); }
+.mx-hero .two .lose u { background: var(--down-night); }
+.mx-hero .two > span { font-size: 12px; line-height: 1.5; color: var(--on-night-muted); }
+
+.mx-hero .stats { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); margin: 0; padding-top: 22px; border-top: 1px solid var(--on-night-line); }
+.mx-hero .stats > div { display: flex; flex-direction: column; gap: 6px; padding: 0 16px; border-left: 1px solid var(--on-night-line); min-width: 0; }
+.mx-hero .stats > div:first-child { padding-left: 0; border-left: 0; }
+.mx-hero .stats dt { font-size: 12px; color: var(--on-night-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-hero .stats dd { margin: 0; font-size: 28px; font-weight: 600; line-height: 1.1; color: var(--on-night); }
+.mx-hero .stats dd.up { color: var(--up-night); }
+.mx-hero .stats dd.down { color: var(--down-night); }
+
+/* ---- 节奏：30 根柱子，上红（涨停）下绿（跌停），中间一个状态点 */
+.mx-rhythm .cols { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 4px; height: 132px; }
+.mx-rhythm .cols button { display: grid; grid-template-rows: 1fr 14px 1fr; gap: 4px; padding: 4px 0; border: 0; border-radius: var(--r-sm); background: none; cursor: pointer; transition: background var(--t-fast) var(--ease); }
+.mx-rhythm .cols button:hover { background: var(--bg); }
+.mx-rhythm .cols button.on { background: var(--bg-deep); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.mx-rhythm .cols span { display: flex; justify-content: center; }
+.mx-rhythm .cols .up { align-items: flex-end; }
+.mx-rhythm .cols .down { align-items: flex-start; }
+.mx-rhythm .cols i { width: 62%; max-width: 18px; border-radius: 3px; transition: height var(--t) var(--ease); }
+.mx-rhythm .cols .up i { background: var(--up); }
+.mx-rhythm .cols .down i { background: var(--down); }
+.mx-rhythm .cols em, .mx-rhythm .legend em { width: 10px; height: 10px; border-radius: 50%; justify-self: center; align-self: center; background: var(--bg-deep); }
+.mx-rhythm em.hot { background: var(--up); }
+.mx-rhythm em.split { background: var(--series-3); }
+.mx-rhythm em.ebb { background: var(--down-soft); box-shadow: inset 0 0 0 1.5px var(--down); }
+.mx-rhythm em.ice { background: var(--down); }
+.mx-rhythm em.quiet { background: var(--line-strong); }
+.mx-rhythm em.normal { background: var(--surface); box-shadow: inset 0 0 0 1.5px var(--line-strong); }
+.mx-rhythm .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+.mx-rhythm .legend span { display: inline-flex; align-items: center; gap: 6px; }
+.mx-rhythm .legend .tick { margin-left: auto; }
+
+.mx-two { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 20px; align-items: start; }
+
+/* ---- 连板梯队：最高那一档用墨黑块 */
+.mx-ladder ol { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.mx-ladder li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 14px; align-items: start; }
+.mx-ladder li > b { display: inline-flex; align-items: baseline; justify-content: center; gap: 2px; height: 36px; padding-top: 6px; border-radius: var(--r-sm); background: var(--bg-deep); font-size: 17px; font-weight: 600; color: var(--ink); }
+.mx-ladder li > b small { font-size: 12px; font-weight: 500; color: var(--muted); }
+.mx-ladder li.top > b { background: var(--ink); color: var(--on-night); }
+.mx-ladder li.top > b small { color: var(--on-night-muted); }
+.mx-ladder li > div { display: flex; flex-wrap: wrap; gap: 6px; padding-top: 4px; }
+.mx-ladder a, .mx-ladder li > div span { display: inline-flex; align-items: center; height: 28px; padding: 0 12px; border-radius: var(--r-pill); font-size: 13px; }
+.mx-ladder a { border: 1px solid var(--line); background: var(--surface); color: var(--ink-2); text-decoration: none; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
+.mx-ladder a:hover { border-color: var(--ink); color: var(--ink); }
+.mx-ladder li.top a { font-weight: 600; color: var(--ink); border-color: var(--line-strong); }
+.mx-ladder li > div span { color: var(--muted); padding: 0 4px; }
+
+/* ---- 题材：名字 + 一根按涨停只数的条 + 数 */
+.mx-themes .themes { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+.mx-themes .themes li { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr) 52px; align-items: center; gap: 14px; }
+.mx-themes .themes li > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; min-width: 0; }
+.mx-themes .themes b { font-size: 15px; font-weight: 600; color: var(--ink); }
+.mx-themes .themes small { flex-basis: 100%; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mx-themes .themes i, .mx-themes .breadth i { display: block; height: 8px; border-radius: var(--r-pill); background: var(--bg-deep); overflow: hidden; }
+.mx-themes .themes u { display: block; height: 100%; border-radius: var(--r-pill); background: var(--up); }
+.mx-themes .themes em { text-align: right; font-size: 17px; font-weight: 600; color: var(--ink); }
+.mx-themes .themes em small { font-size: 12px; font-weight: 400; color: var(--muted); }
+.mx-themes .breadth { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: 12px; margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line); font-size: 13px; color: var(--muted); }
+.mx-themes .breadth i { background: var(--down); }
+.mx-themes .breadth u { display: block; height: 100%; background: var(--up); }
+.mx-themes .breadth b { font-size: 14px; font-weight: 600; color: var(--ink); }
+.mx-themes .breadth small { font-size: 12px; }
+.mx-themes .movers { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 14px; }
+.mx-themes .movers > div { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.mx-themes .movers small { font-size: 12px; color: var(--muted); }
+.mx-themes .movers span { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-2); }
+.mx-themes .movers em { font-weight: 600; }
+
+/* ---- 环境：每行一根轨道。圆点 = 在历史里的位置；从中间伸出的条 = 偏向哪边。颜色不带涨跌含义 */
+.mx-env ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
+.mx-meter { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 92px; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
+.mx-meter:first-child { border-top: 0; padding-top: 2px; }
+.mx-meter .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.mx-meter .what small { font-size: 12px; color: var(--muted); }
+.mx-meter .what b { font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.mx-meter .rail { display: flex; flex-direction: column; gap: 6px; }
+.mx-meter .track { position: relative; height: 6px; border-radius: var(--r-pill); background: var(--bg-deep); }
+.mx-meter .track.tilt::before { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 12px; background: var(--line-strong); }
+.mx-meter .dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--surface); }
+.mx-meter .bar { position: absolute; top: 0; height: 100%; border-radius: var(--r-pill); background: var(--ink); min-width: 3px; }
+.mx-meter .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+.mx-meter .val { text-align: right; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+.mx-meter .plain { grid-column: 2 / -1; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.mx-env .card-title .tag { margin-left: 10px; }
+
+/* ---- 实话和口径 */
+.mx-foot { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; font-size: 13px; line-height: 1.7; color: var(--muted); }
+.mx-foot b { font-weight: 600; color: var(--ink); }
+.mx-foot summary { cursor: pointer; width: fit-content; font-size: 13px; color: var(--ink-2); text-underline-offset: 3px; }
+.mx-foot summary:hover { text-decoration: underline; }
+.mx-foot details ul { margin: 8px 0 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 12px; }
+
+@media (max-width: 1180px) {
+  .mx-hero { grid-template-columns: 1fr; }
+  .mx-two { grid-template-columns: 1fr; }
+}
+@media (max-width: 760px) {
+  .mx-hero { padding: 24px 20px; }
+  .mx-hero h2 { font-size: 32px; }
+  .mx-hero .map { flex-wrap: wrap; }
+  .mx-hero .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 16px; }
+  .mx-hero .stats > div:nth-child(4) { padding-left: 0; border-left: 0; }
+  .mx-rhythm .cols { height: 104px; gap: 2px; }
+  .mx-meter { grid-template-columns: 1fr; gap: 8px; }
+  .mx-meter .val { text-align: left; }
+  .mx-themes .themes li { grid-template-columns: minmax(0, 1fr) 52px; }
+  .mx-themes .themes li > i { display: none; }
+}
+
+/* ---- 群聊和问大盘里的精简情绪卡（DataCard）还在用下面这几样 */
+.mood em { font-style: normal; font-weight: 600; }
+.mood b.up, .mood em.up { color: var(--up); }
+.mood b.down, .mood em.down { color: var(--down); }
 .mood-gauge { display: grid; grid-template-columns: 72px minmax(0, 1fr) 34px; align-items: center; gap: 10px; font-size: 13px; color: var(--ink-2); }
 .mood-track { height: 10px; border-radius: var(--r-pill); background: var(--bg-deep); overflow: hidden; }
 .mood-track i { display: block; height: 100%; border-radius: var(--r-pill); transition: width var(--t) var(--ease); }
 .mood-gauge.earn .mood-track i { background: var(--up); }
 .mood-gauge.lose .mood-track i { background: var(--down); }
 .mood-gauge b { font-size: 16px; font-weight: 600; color: var(--ink); text-align: right; }
-.mood-facts { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--muted); }
-.mood-facts b { font-weight: 600; color: var(--ink); }
-.mood b.up, .mood em.up { color: var(--up); }
-.mood b.down, .mood em.down { color: var(--down); }
-.mood em { font-style: normal; font-weight: 600; }
-
-.mood-ladder { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.mood-ladder li { display: grid; grid-template-columns: 44px minmax(0, 1fr); gap: 10px; font-size: 13px; line-height: 1.6; }
-.mood-ladder b { font-weight: 600; color: var(--ink); }
-.mood-ladder span { display: flex; flex-wrap: wrap; gap: 2px 12px; }
-.mood-ladder a { color: var(--ink-2); text-decoration: none; transition: color var(--t-fast) var(--ease); }
-.mood-ladder a:hover { color: var(--accent-ink); }
-.mood-ladder i { font-style: normal; color: var(--muted); }
-
-.mood-themes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.mood-themes > div { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--r-sm); background: var(--surface); border: 1px solid var(--line); min-width: 0; }
-.mood-themes b { font-size: 15px; font-weight: 600; color: var(--ink); }
-.mood-themes span { font-size: 12px; color: var(--muted); }
-.mood-themes small { font-size: 12px; line-height: 1.5; color: var(--muted); }
-.mood-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 12px; font-size: 13px; color: var(--ink-2); }
-.mood-line .sep { width: 1px; height: 12px; background: var(--line-strong); align-self: center; }
-
-.mood-angles { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
-.mood-angles li { display: grid; grid-template-columns: 128px 168px minmax(0, 1fr); align-items: baseline; gap: 12px; font-size: 13px; }
-.mood-angles span { color: var(--muted); }
-.mood-angles b { font-weight: 600; color: var(--ink); }
-.mood-angles small { font-size: 12px; line-height: 1.6; color: var(--muted); }
-
-.mood-strip { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 3px; height: 26px; }
-.mood-strip button, .mood-legend i { border-radius: 4px; background: var(--bg-deep); }
-.mood-strip button { border: 0; padding: 0; cursor: pointer; transition: transform var(--t-fast) var(--ease), outline-color var(--t-fast) var(--ease); outline: 2px solid transparent; outline-offset: 1px; }
-.mood-strip button:hover { transform: scaleY(1.15); }
-.mood-strip button.on { outline-color: var(--ink); }
-.mood-nav { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.mood-money { font-style: normal; font-size: 12px; font-weight: 600; padding: 1px 8px; border-radius: var(--r-pill); background: var(--bg-deep); color: var(--ink-2); margin-left: 8px; }
-.mood-nav > button { display: inline-flex; align-items: center; justify-content: center; height: 26px; min-width: 26px; padding: 0 4px; border-radius: var(--r-sm); border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink-2); cursor: pointer; transition: border-color var(--t-fast) var(--ease), color var(--t-fast) var(--ease); }
-.mood-nav > button:hover:not(:disabled) { border-color: var(--ink); color: var(--ink); }
-.mood-nav > button:disabled { opacity: .35; cursor: default; }
-.mood-nav > button.back { padding: 0 10px; font: 500 12px/1 var(--font); }
-.mood-nav .muted { margin-left: 6px; }
-.mood i.hot, .mood-strip button.hot { background: var(--up); }
-.mood i.split, .mood-strip button.split { background: var(--series-3); }
-.mood i.ebb, .mood-strip button.ebb { background: var(--down-soft); box-shadow: inset 0 0 0 1px var(--down); }
-.mood i.ice, .mood-strip button.ice { background: var(--down); }
-.mood i.quiet, .mood-strip button.quiet { background: var(--line-strong); }
-.mood i.normal, .mood-strip button.normal { background: var(--bg-deep); box-shadow: inset 0 0 0 1px var(--line-strong); }
-.mood-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); }
-.mood-legend span { display: inline-flex; align-items: center; gap: 5px; }
-.mood-legend i { width: 10px; height: 10px; flex: none; }
-.mood-after { font-size: 13px; line-height: 1.7; color: var(--muted); }
-.mood-after b { font-weight: 600; color: var(--ink); }
-
-@media (max-width: 760px) {
-  .mood-grid, .mood-themes { grid-template-columns: 1fr; }
-  .mood-angles li { grid-template-columns: 1fr; gap: 2px; }
-}
