@@ -125,22 +125,28 @@
 .mx-heat li em { font-size: 13px; font-weight: 600; }
 .mx-heat p { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.7; color: var(--ink-2); }
 
-/* ---- 环境：每行一根轨道。圆点 = 在历史里的位置；从中间伸出的条 = 偏向哪边。颜色不带涨跌含义 */
-.mx-env ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
-.mx-meter { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 92px; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }
-.mx-meter:first-child { border-top: 0; padding-top: 2px; }
-.mx-meter .what { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.mx-meter .what small { font-size: 12px; color: var(--muted); }
-.mx-meter .what b { font-size: 14px; font-weight: 600; line-height: 1.5; color: var(--ink); }
-.mx-meter .rail { display: flex; flex-direction: column; gap: 6px; }
-.mx-meter .track { position: relative; height: 6px; border-radius: var(--r-pill); background: var(--bg-deep); }
-.mx-meter .track.tilt::before { content: ''; position: absolute; left: 50%; top: -3px; width: 1px; height: 12px; background: var(--line-strong); }
-.mx-meter .dot { position: absolute; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 3px var(--surface); }
-.mx-meter .bar { position: absolute; top: 0; height: 100%; border-radius: var(--r-pill); background: var(--ink); min-width: 3px; }
-.mx-meter .ends { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
-.mx-meter .val { text-align: right; font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
-.mx-meter .plain { grid-column: 2 / -1; font-size: 12px; line-height: 1.6; color: var(--muted); }
-.mx-env .card-title .tag { margin-left: 10px; }
+/* ---- 环境：两组，每组一句结论 + 四格。冷热条全部同一个方向：左绿冷、右红热 */
+.mx-env .key { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 400; color: var(--muted); }
+.mx-env .key i { width: 16px; height: 6px; border-radius: var(--r-pill); background: var(--line-strong); }
+.mx-env .key i:not(:first-child) { margin-left: 10px; }
+.mx-env .key i.cold { background: var(--down); }
+.mx-env .key i.warm { background: var(--up); }
+.mx-env .group + .group { margin-top: 28px; padding-top: 24px; border-top: 1px solid var(--line); }
+.mx-env header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-bottom: 14px; }
+.mx-env header em { font-size: 13px; color: var(--muted); }
+.mx-env header h3 { font-size: 20px; font-weight: 600; line-height: 1.5; color: var(--ink); }
+.mx-env header span { margin-left: auto; font-size: 13px; color: var(--muted); }
+.mx-env ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.mx-env li { display: flex; flex-direction: column; gap: 6px; padding: 16px; border: 1px solid var(--line); border-radius: var(--r); background: var(--bg); min-width: 0; }
+.mx-env li small { font-size: 13px; color: var(--muted); }
+.mx-env li b { font-size: 20px; font-weight: 600; line-height: 1.4; color: var(--ink); }
+.mx-env .heat3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin: 6px 0; }
+.mx-env .heat3 i { height: 8px; border-radius: var(--r-pill); background: var(--bg-deep); }
+.mx-env .heat3 i.on { background: var(--muted); }
+.mx-env .heat3.cold i.on { background: var(--down); }
+.mx-env .heat3.warm i.on { background: var(--up); }
+.mx-env li p { font-size: 12px; line-height: 1.6; color: var(--muted); }
+.mx-env li p .num { margin-right: 6px; font-size: 13px; font-weight: 600; color: var(--ink); }
 
 /* ---- 实话和口径 */
 .mx-foot { display: flex; flex-direction: column; gap: 8px; padding: 0 4px; font-size: 13px; line-height: 1.7; color: var(--muted); }
@@ -152,6 +158,7 @@
 @media (max-width: 1180px) {
   .mx-hero { grid-template-columns: 1fr; }
   .mx-two { grid-template-columns: 1fr; }
+  .mx-env ul { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 760px) {
   .mx-hero { padding: 24px 20px; }
@@ -160,8 +167,6 @@
   .mx-hero .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); row-gap: 16px; }
   .mx-hero .stats > div:nth-child(4) { padding-left: 0; border-left: 0; }
   .mx-rhythm .cols { height: 104px; gap: 2px; }
-  .mx-meter { grid-template-columns: 1fr; gap: 8px; }
-  .mx-meter .val { text-align: left; }
   .mx-themes .themes li { grid-template-columns: minmax(0, 1fr) 52px; }
   .mx-themes .themes li > i { display: none; }
 }

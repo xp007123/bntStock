@@ -43,22 +43,29 @@ function MoodMap({ trail }: { trail: { date: string; earn: number | null; lose: 
   )
 }
 
-/** 一行“在哪个位置”：左边是什么、结论一句话；中间一根轨道（pos 画圆点，tilt 从中间往一边伸）；右边是数。说明放在悬停提示里。 */
-function Meter({ line }: { line: MoodLine }) {
-  const hasPos = line.pos != null, hasTilt = line.tilt != null
+/** 每一样是在问什么、那个数是什么意思。结论和数都来自接口，这里只是固定的说明。 */
+const ENV: Record<string, [string, string]> = {
+  volume: ['成交多不多', '全市场成交额，和前 20 天的平均比'],
+  margin: ['借钱炒股的人', '融资余额的变化，截至上一个交易日'],
+  basis: ['怕不怕跌', '股指期货和现货的差价，越低说明越怕跌'],
+  vix: ['美国那边怕不怕', '美股恐慌指数，和 A 股关系不大，只当参考'],
+  liquidity: ['银行间的钱松不松', '银行之间借 7 天钱的利率，越低钱越松'],
+  equity: ['股票比国债划算吗', '股票分红率减去国债利率，越高股票越划算'],
+  credit: ['担不担心企业还不上钱', '企业借钱比国家多付的利息，越少越放心'],
+  term: ['看不看好经济', '10 年国债利率比 1 年的高多少，越高越看好'],
+}
+const HEAT = ['冷', '平常', '热']
+
+/** 一格：问什么 → 结论 → 三格冷热条 → 数和它的意思。冷热条所有格子同一个方向：左绿冷、右红热。 */
+function EnvTile({ line }: { line: MoodLine }) {
+  const [ask, mean] = ENV[line.key] ?? [line.label, '']
+  const g = line.grade == null ? null : Math.sign(line.grade)
   return (
-    <li className="mx-meter" title={line.detail}>
-      <div className="what"><small>{line.label}</small><b>{line.say}</b></div>
-      {hasPos || hasTilt ? (
-        <div className="rail">
-          <div className={`track ${hasTilt ? 'tilt' : ''}`} aria-hidden="true">
-            {hasPos && <i className="dot" style={{ left: `${Math.max(0, Math.min(1, line.pos!)) * 100}%` }} />}
-            {hasTilt && <i className="bar" style={line.tilt! >= 0 ? { left: '50%', width: `${line.tilt! * 50}%` } : { right: '50%', width: `${-line.tilt! * 50}%` }} />}
-          </div>
-          {line.ends && <div className="ends"><span>{line.ends[0]}</span><span>{line.ends[1]}</span></div>}
-        </div>
-      ) : <small className="plain">{line.detail}</small>}
-      {line.value && <span className="val num">{line.value}</span>}
+    <li title={line.detail}>
+      <small>{ask}</small>
+      <b>{line.short ?? line.say}</b>
+      {g != null && <div className={`heat3 ${g < 0 ? 'cold' : g > 0 ? 'warm' : ''}`} role="img" aria-label={HEAT[g + 1]}>{HEAT.map((h, i) => <i key={h} className={i === g + 1 ? 'on' : ''} />)}</div>}
+      {line.value ? <p><span className="num">{line.value}</span>{mean}</p> : <p>{line.detail}</p>}
     </li>
   )
 }
@@ -78,6 +85,7 @@ export default function MoodCard() {
   const days = d.available?.length ? d.available : d.strip.map(s => s.date)
   const pick = (v: string) => setDate(v === d.latest ? undefined : v)
   const when = d.is_latest ? '今天' : '当天'
+  const style = d.angles.find(a => a.key === 'style')
   const levels = Object.entries(d.ladder.levels).map(([k, v]) => [Number(k), v] as const).sort((a, b) => b[0] - a[0])
   const here = d.strip.findIndex(s => s.date === d.date)
   const trail = here >= 0 ? d.strip.slice(Math.max(0, here - 3), here + 1) : [{ date: d.date, earn: d.earn, lose: d.lose }]
@@ -207,22 +215,23 @@ export default function MoodCard() {
         </section>
       )}
 
-      {/* 环境：今天的钱和恐慌 + 一年半载才变的“钱多不多” */}
+      {/* 环境：两句结论，每句下面几格证据。上面是今天的，下面是一年半载才变的 */}
       {(d.angles.length > 0 || (d.money ?? []).length > 0) && (
-        <div className="mx-two">
+        <section className="card mx-env">
+          <div className="card-title"><span>钱和恐慌</span><span className="key"><i className="cold" />冷、紧<i className="mid" />平常<i className="warm" />热、松</span></div>
           {d.angles.length > 0 && (
-            <section className="card mx-env">
-              <div className="card-title"><span>{when}的钱和恐慌</span><span className="muted">鼠标停在一行上看具体数字</span></div>
-              <ul>{d.angles.map(a => <Meter key={a.key} line={a} />)}</ul>
-            </section>
+            <div className="group">
+              <header><em>{when}</em><h3>{d.gist?.now ?? `${when}的钱和恐慌`}</h3>{style && <span title={style.detail}>{style.say}</span>}</header>
+              <ul>{d.angles.filter(a => a.key !== 'style').map(a => <EnvTile key={a.key} line={a} />)}</ul>
+            </div>
           )}
           {(d.money ?? []).length > 0 && (
-            <section className="card mx-env">
-              <div className="card-title"><span>钱多不多{d.money_word && <em className="tag night">{d.money_word}</em>}</span><span className="muted">一年半载才变 · 圆点是在历史里的位置</span></div>
-              <ul>{d.money!.map(a => <Meter key={a.key} line={a} />)}</ul>
-            </section>
+            <div className="group">
+              <header><em>大环境</em><h3>{d.gist?.slow ?? d.money_word ?? '钱多不多'}</h3><span>一年半载才变，管不了明天</span></header>
+              <ul>{d.money!.map(a => <EnvTile key={a.key} line={a} />)}</ul>
+            </div>
           )}
-        </div>
+        </section>
       )}
 
       {/* 实话和口径：收起来，想看再展开 */}
@@ -237,7 +246,7 @@ export default function MoodCard() {
             <li>赚钱效应、亏钱效应是 0–100：和过去一年的每一天比，{when}排在什么位置。涨停、跌停不含 ST、北交所和上市不满一个半月的新股。</li>
             <li>炸板 = 当天最高价到过涨停价、收盘没封住。大面 = 昨天涨停、今天跌超 5%。</li>
             {th && <li>题材按同花顺概念，行业按{th.level}；行业涨跌取行业里居中的那只票。{!d.is_latest && !d.frozen && '这一天没有存下当时的复盘，是用最新的板块归属重算的，题材和当时看到的可能略有出入。'}{d.frozen && '这是当天收盘后存下来的原样。'}</li>}
-            <li>轨道上的圆点是在历史里的位置（越靠右越接近右边那个词）；从中间伸出去的短条是偏向哪一边。美国 VIX 和 A 股短线情绪的关系历来不强，只当参考；期货贴水在分红季天然偏低。</li>
+            <li>绿、灰、红三档，按每一样自己的历史或近期变化定，鼠标停在格子上看完整数字。美国 VIX 和 A 股短线情绪的关系历来不强，只当参考；期货贴水在分红季天然偏低。</li>
           </ul>
         </details>
       </footer>

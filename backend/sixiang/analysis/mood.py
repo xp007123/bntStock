@@ -396,15 +396,49 @@ def money_lines(mo: dict) -> tuple[str | None, list[dict]]:
         p = v["pos"]
         say = "债市对企业违约很不担心" if p is not None and p <= 0.2 else "债市对企业违约比较担心" if p is not None and p >= 0.8 else "债市对企业违约不算担心"
         lines.append({"key": "credit", "label": "信用利差", "say": say, "detail": f"AAA 企业 1 年期票据比 1 年国债多 {v['spread'] * 100:.0f} 个基点{_pct(p)}（2007 年以来）",
-                      "value": f"{v['spread'] * 100:.0f} 个基点", "pos": p, "ends": ["不担心", "担心"]})
+                      "value": f"{v['spread']:.2f} 个点", "pos": p, "ends": ["不担心", "担心"]})
     if v := mo.get("term"):
         p = v["pos"]
         say = "债市对经济预期平淡" if p is not None and p <= 0.2 else "债市预期经济在变好" if p is not None and p >= 0.8 else "长短期利率差距正常"
         chg = v.get("chg60")
         lines.append({"key": "term", "label": "长短端", "say": say,
                       "detail": f"10 年国债比 1 年多 {v['spread'] * 100:.0f} 个基点{_pct(p)}" + (f"；10 年国债近 3 个月{'涨' if chg >= 0 else '跌'}了 {abs(chg) * 100:.0f} 个基点" if chg is not None else ""),
-                      "value": f"{v['spread'] * 100:.0f} 个基点", "pos": p, "ends": ["预期平淡", "预期变好"]})
+                      "value": f"{v['spread']:.2f} 个点", "pos": p, "ends": ["预期平淡", "预期变好"]})
     return word, lines
+
+
+# 每句结论对应冷热几档和一个短答案（页面上一问一答用）：−2 很冷 … 0 平常 … 2 很热。直接按那句话定，颜色和文字不会打架，老快照也能补上。风格没有冷热，不在里面。
+GRADE = {"明显放量": (2, "明显变多"), "放量": (1, "变多"), "量能和前些天差不多": (0, "差不多"), "缩量": (-1, "变少"), "明显缩量": (-2, "明显变少"),
+         "杠杆资金在加仓": (1, "在加仓"), "杠杆资金没怎么动": (0, "没怎么动"), "杠杆资金在撤": (-1, "在撤"),
+         "对冲的人比平时松": (1, "比平时放心"), "对冲情绪平常": (0, "和平时一样"), "对冲的人比平时急": (-1, "比平时怕"),
+         "美股恐慌指数偏低": (1, "不怎么怕"), "美股恐慌指数平常": (0, "平常"), "美股恐慌指数偏高": (-1, "比较怕"),
+         "银行间的钱很松": (1, "很松"), "银行间的钱不松不紧": (0, "不松不紧"), "银行间的钱偏紧": (-1, "偏紧"),
+         "拿股票比拿国债划算得多": (1, "划算得多"), "股票和国债差不多划算": (0, "差不多"), "拿股票不比拿国债划算": (-1, "不划算"),
+         "债市对企业违约很不担心": (1, "很放心"), "债市对企业违约不算担心": (0, "还好"), "债市对企业违约比较担心": (-1, "比较担心"),
+         "债市预期经济在变好": (1, "看好"), "长短期利率差距正常": (0, "一般"), "债市对经济预期平淡": (-1, "不太看好")}
+
+
+def graded(lines: list[dict]) -> list[dict]:
+    return [{**a, **dict(zip(("grade", "short"), GRADE.get(a["say"], (None, None))))} for a in lines]
+
+
+def gist(angles_: list[dict], money_: list[dict]) -> dict:
+    """两句话：今天参与的钱多了还是少了、怕不怕；大环境的钱松不松。只归纳下面几格，不加新判断。"""
+    g = {a["key"]: a["grade"] for a in graded(angles_) + graded(money_) if a["grade"] is not None}
+    now = slow = None
+    v, m = g.get("volume"), g.get("margin")
+    if v is not None:
+        m = m or 0
+        now = ("成交和杠杆资金方向不一" if v * m < 0 else "参与的钱在变少" if v + m <= -2 else "参与的钱在变多" if v + m >= 2
+               else "成交比前些天少了一些" if v < 0 else "成交比前些天多了一些" if v > 0
+               else "成交没怎么变，杠杆资金在撤" if m < 0 else "成交没怎么变，杠杆资金在加" if m > 0 else "参与的钱和前些天差不多")
+        if "basis" in g:
+            now += {-1: "，怕跌的人比平时多", 0: "，没有明显的恐慌", 1: "，也不太有人怕跌" if v + m <= 0 else "，没什么人怕跌"}[g["basis"]]
+    if "liquidity" in g:
+        slow = {1: "大环境的钱很松", 0: "大环境的钱不松不紧", -1: "大环境的钱偏紧"}[g["liquidity"]]
+        if "equity" in g:
+            slow += {1: "，拿股票比拿国债划算", 0: "，股票和国债差不多划算", -1: "，拿股票不比拿国债划算"}[g["equity"]]
+    return {"now": now, "slow": slow}
 
 
 # ---------------------------------------------------------------- 快照：每天收盘后的复盘原样存下来，回看读它
@@ -465,6 +499,7 @@ def today(store, date: str | None = None) -> dict:
         if snap is not None:                       # 当时存下来的原样（当时写的“今天”改成“当天”）
             then = lambda t: t.replace("今天", "当天") if isinstance(t, str) else t      # noqa: E731
             snap = {**snap, "summary": then(snap["summary"]), "angles": [{**a, "say": then(a["say"]), "detail": then(a["detail"])} for a in snap.get("angles", [])]}
+            snap |= {"gist": gist(snap["angles"], snap.get("money") or []), "angles": graded(snap["angles"]), "money": graded(snap.get("money") or [])}
             return {**snap, "latest": latest.strftime("%Y-%m-%d"), "is_latest": False, "frozen": True,
                     "available": available, "strip": _strip(full)}
     if day not in full.index[-STRIP:]:
@@ -502,12 +537,13 @@ def today(store, date: str | None = None) -> dict:
     if th and th.get("breadth") is not None:
         head += f"；行业上{breadth_text(th['breadth'])}"
     strip = _strip(full)
+    lines = angle_lines(ang, when)
     mword, mlines = money_lines(money(mood, day))
     num = lambda v: None if pd.isna(v) else float(v)      # noqa: E731
     return {"date": day.strftime("%Y-%m-%d"), "latest": latest.strftime("%Y-%m-%d"), "is_latest": bool(day == latest), "frozen": False, "available": available,
-            "money_word": mword, "money": mlines,
+            "money_word": mword, "money": graded(mlines), "gist": gist(lines, mlines),
             "state": st, "state_name": STATES.get(st), "summary": head + "。",
             "earn": num(row.earn), "lose": num(row.lose),
             "facts": {"zt": int(row.zt), "dt": int(row.fall), "bomb": num(row.bomb), "relay": num(row.relay), "promo": num(row.promo), "burn": num(row.burn),
                       "up": int(row.up), "n": int(row.n), "median": num(row["median"])},
-            "ladder": ladder, "themes": th, "heat": hot, "angles": angle_lines(ang, when), "after": after, "strip": strip}
+            "ladder": ladder, "themes": th, "heat": hot, "angles": graded(lines), "after": after, "strip": strip}

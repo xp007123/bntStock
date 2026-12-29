@@ -184,6 +184,22 @@ def test_look_back_by_date(tmp_path):
             mood.today(store, bad)
 
 
+def test_grades_cover_every_word_and_gist():
+    """每句结论都要有冷热档（风格除外）；归纳的那句话和下面几格对得上。"""
+    words = set()
+    for x in np.linspace(-1, 1, 81):
+        a = {"volume": {"amount": 1e12, "vs20": x}, "margin": {"balance": 1.0, "chg5": x / 10}, "basis": {"value": x / 50, "pos": (x + 1) / 2}, "vix": {"value": 25 + 15 * x, "chg": 0, "pos": .5}}
+        p = (x + 1) / 2
+        mo = {"liquidity": {"dr007": 1.5, "pos": p}, "equity": {"dy": 3, "bond": 2, "gap": 1, "pos": p}, "credit": {"spread": .4, "pos": p}, "term": {"spread": .5, "pos": p}}
+        words |= {i["say"] for i in mood.angle_lines(a) + mood.money_lines(mo)[1]}
+    assert words == set(mood.GRADE)
+    line = lambda **k: [{"key": a, "say": b} for a, b in k.items()]      # noqa: E731
+    g = mood.gist(line(volume="明显缩量", margin="杠杆资金在撤", basis="对冲的人比平时急", style="今天大票更强"), line(liquidity="银行间的钱很松", equity="拿股票比拿国债划算得多"))
+    assert g == {"now": "参与的钱在变少，怕跌的人比平时多", "slow": "大环境的钱很松，拿股票比拿国债划算"}
+    assert mood.gist(line(volume="放量", margin="杠杆资金在撤"), [])["now"] == "成交和杠杆资金方向不一" and mood.gist([], []) == {"now": None, "slow": None}
+    assert mood.graded(line(style="今天大票更强"))[0]["grade"] is None
+
+
 def test_money_and_snapshots(tmp_path):
     """钱多不多：只用当天及以前的数，位置按历史算；快照：存下最新那天，之后回看读原样，“今天”改成“当天”。"""
     days = pd.bdate_range("2014-01-01", "2026-01-30")
