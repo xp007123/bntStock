@@ -20,7 +20,10 @@ MIN_DAYS = 150
 MIN_SECTOR = 5          # 行业里除了它自己至少还要有这么多只，否则不拆行业
 LIMIT = 0.31            # 单日涨跌超过这个幅度的（新股上市首日等）不参与计算
 PARTS = ("market", "small", "industry", "own")
-EXTERNAL = {"AU": "黄金", "CU": "铜", "SC": "原油"}     # 只看这三样：离线验证里只有它们在个股上有稳定关系
+EXTERNAL = {"AU": "黄金", "CU": "铜", "SC": "原油"}     # 这三样对所有票都看：离线验证里它们在个股上有稳定关系
+LINKED = {"JM": "焦煤", "J": "焦炭", "AG": "白银", "AL": "铝", "SN": "锡", "SR": "白糖"}   # 这些只看业务上有联系的票（links.parquet），免得碰巧像
+GOODS = EXTERNAL | LINKED
+MOVE = 20
 EXT_NOW, EXT_BEFORE = 0.3, 0.2                          # 近一年相关要到 0.3，再往前一年同方向且到 0.2，才显示
 
 
@@ -34,7 +37,9 @@ class Factors:
     market: pd.Series
     small: pd.Series
     base_corr: float | None     # 全市场随便两只票，同涨同跌的程度（对照用）
-    cross: pd.DataFrame | None = None   # 日期 × 外部变量（黄金、铜、原油）：当日涨跌
+    cross: pd.DataFrame | None = None   # 日期 × 外部变量（黄金、铜、原油等商品）：当日涨跌
+    links: dict[str, frozenset[str]] | None = None      # 代码 → 和它业务有联系的商品（LINKED 里的键）
+    moves: dict[str, float] | None = None               # 商品 → 近 MOVE 个交易日主力合约涨跌；数据没跟上的不给
 
     @property
     def recent(self) -> pd.DatetimeIndex:
@@ -42,7 +47,8 @@ class Factors:
         return self.returns.index[-WINDOW:]
 
 
-def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = None, meta: pd.DataFrame | None = None) -> Factors:
+def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = None, meta: pd.DataFrame | None = None,
+          links: pd.DataFrame | None = None) -> Factors:
     """frame 列：code, date, r, w（小表可以再带 sector, name）。全市场时行业和名称另给 meta（code, name, sector），免得每行都带着字符串。"""
     f = frame[(frame.r.abs() <= LIMIT) & (frame.w > 0)]
     R = f.pivot(index="date", columns="code", values="r").sort_index()
@@ -64,9 +70,15 @@ def build(frame: pd.DataFrame, version: str = "", cross: pd.DataFrame | None = N
         c = tail[full[np.sort(pick)]].corr(min_periods=MIN_DAYS).values
         vals = c[np.triu_indices_from(c, k=1)]
         base = float(np.nanmean(vals)) if np.isfinite(vals).any() else None
+    moves = {}
     if cross is not None:
+        for c in cross:
+            s = cross[c].dropna().sort_index().loc[:R.index[-1]]
+            if len(s) > MOVE and len(R) > 1 and s.index[-1] >= R.index[-2]:
+                moves[c] = float(s.iloc[-1] / s.iloc[-1 - MOVE] - 1)
         cross = cross.reindex(R.index.union(cross.index)).sort_index().ffill().pct_change().reindex(R.index)
-    return Factors(version, R, W, sector, names, market, small, base, cross)
+    return Factors(version, R, W, sector, names, market, small, base, cross,
+                   None if links is None else {str(c): frozenset(g) for c, g in links.groupby("code").key}, moves)
 
 
 _lock = threading.Lock()
@@ -77,7 +89,7 @@ def factors(store) -> Factors:
     """当前行情版本的全市场序列。第一次要扫一遍日线（几秒），之后直接用。"""
     global _cached
     snap, cur = store._current()
-    version = f"{store.market_dir}|{snap.market_version}"      # 带上目录：不同行情库即使版本号相同也不串
+    version = str(snap.path)      # 用目录：不同行情库不串；只补了附属数据（行情版本号不变）也会重算
     with _lock:
         if _cached is not None and _cached.version == version:
             return _cached
@@ -93,8 +105,9 @@ def factors(store) -> Factors:
         cross = None
         if (snap.path / "cross.parquet").exists():
             x = pd.read_parquet(snap.path / "cross.parquet")
-            cross = x.set_index(pd.to_datetime(x["date"]))[[c for c in EXTERNAL if c in x.columns]]
-        _cached = build(frame, version, cross, meta)
+            cross = x.set_index(pd.to_datetime(x["date"]))[[c for c in GOODS if c in x.columns]]
+        links = pd.read_parquet(snap.path / "links.parquet") if (snap.path / "links.parquet").exists() else None
+        _cached = build(frame, version, cross, meta, links)
         del frame
         return _cached
 
@@ -143,13 +156,15 @@ def decompose(f: Factors, code: str) -> dict | None:
 
 
 def external(f: Factors, code: str) -> dict | None:
-    """它是不是还明显跟着黄金 / 铜 / 原油走：去掉大盘和小盘情绪之后看相关，近一年够强、再往前一年同方向才算。"""
+    """它是不是还明显跟着某个商品走：去掉大盘和小盘情绪之后看相关，近一年够强、再往前一年同方向才算。
+    黄金、铜、原油所有票都看；煤、白银、铝、锡、白糖只看业务上有联系的票。几样都够格时取最强的一样。"""
     if f.cross is None or len(f.returns) < WINDOW + MIN_DAYS:
         return None
     y = f.returns[code]
     best = None
-    for key, name in EXTERNAL.items():
-        if key not in f.cross:
+    mine = (f.links or {}).get(code, frozenset())
+    for key, name in GOODS.items():
+        if key not in f.cross or (key in LINKED and key not in mine):
             continue
         x = f.cross[key]
         got = []
@@ -161,7 +176,7 @@ def external(f: Factors, code: str) -> dict | None:
             got.append(float(np.corrcoef(e, x[idx][ok].values)[0, 1]))
         if len(got) == 2 and abs(got[0]) >= EXT_NOW and abs(got[1]) >= EXT_BEFORE and got[0] * got[1] > 0:
             if best is None or abs(got[0]) > abs(best["corr"]):
-                best = {"key": key, "name": name, "corr": got[0], "before": got[1]}
+                best = {"key": key, "name": name, "corr": got[0], "before": got[1], "move": (f.moves or {}).get(key)}
     return best
 
 
@@ -246,6 +261,14 @@ def group(store, codes: list[str]) -> dict:
     parts.append({"same": "它们大多同涨同跌，其实更像同一个赌注", "close": "它们同涨同跌的时候不少，分散得不算开",
                   "spread": "它们各走各的时候比较多，算是分散开了", None: "同涨同跌的程度这次没算出来"}[level])
     parts.append(f"合在一起{beta_text(beta, '它们')}，偏{style_text(small)}")
+    goods: dict[tuple[str, bool], list[str]] = {}
+    for d in items:
+        if e := d["external"]:
+            goods.setdefault((e["name"], e["corr"] > 0), []).append(d["name"])
+    shared = [{"name": k, "up": up, "n": len(v), "stocks": v} for (k, up), v in sorted(goods.items(), key=lambda kv: -len(kv[1])) if len(v) >= 2]
+    if shared:
+        g = shared[0]
+        parts.append(f"其中 {g['n']} 只都明显{'跟着' if g['up'] else '和'}{g['name']}{'走' if g['up'] else '反着走'}")
     from . import crowd
     try:
         crowded = crowd.load(store) if store is not None else None
@@ -258,7 +281,12 @@ def group(store, codes: list[str]) -> dict:
     if any(h["level"] == "hot" for h in hot):
         h = next(x for x in hot if x["level"] == "hot")
         parts.append(f"其中 {h['n']} 只在{h['sector']}，这个行业现在很挤")
-    out |= {"ready": True, "crowded": hot, "items": [{k: d[k] for k in ("code", "name", "sector", "shares", "beta", "small", "external")} for d in items],
+    from . import heat
+    try:
+        fame = [{"name": f.names.get(h["code"], h["code"]), "rank": h["rank"]} for h in heat.ranks(store, [d["code"] for d in items]) if h["hot"]] if store is not None else []
+    except Exception:      # noqa: BLE001 —— 人气取不出来不影响这张卡
+        fame = []
+    out |= {"ready": True, "crowded": hot, "goods": shared, "famous": fame, "lesson": heat.LESSON if fame else None, "items": [{k: d[k] for k in ("code", "name", "sector", "shares", "beta", "small", "external")} for d in items],
             "sectors": [{"name": k, "n": len(v), "stocks": v} for k, v in ranked], "corr": corr, "base_corr": f.base_corr, "calm": calm,
             "beta": beta, "small": small, "style": style_text(small), "level": level, "summary": "；".join(parts) + "。"}
     return out

@@ -390,9 +390,10 @@ export type Mood = {
   facts: { zt: number; dt: number; bomb: number | null; relay: number | null; promo: number | null; burn: number | null; up: number; n: number; median: number | null }
   ladder: { height: number; first: number; levels: Record<string, number>; stocks: { code: string; name: string; streak: number }[] }
   themes: {
-    level: string; concepts: (MoodBoard & { also: string[]; days: number })[]; covered?: number | null
+    level: string; concepts: (MoodBoard & { also: string[]; days: number; pct?: number | null; pct20?: number | null })[]; covered?: number | null
     industries: MoodBoard[]; breadth: number | null; groups: number; best: MoodBoard[]; worst: MoodBoard[]
   } | null
+  heat?: { late: boolean; lesson: string; stocks: { code: string; name: string; rank: number; prev: number | null; pct: number | null }[] } | null
   angles: MoodLine[]
   after: { n: number; burn: number | null; base_burn: number | null; relay: number | null; base_relay: number | null }
   strip: { date: string; state: MoodState | null; earn: number | null; lose: number | null; zt: number; dt: number }[]
@@ -407,9 +408,10 @@ export const useMood = (date?: string) =>
 export type ExposureShares = { market: number; small: number; industry: number; own: number }
 export type WatchExposure = {
   ready: boolean; watch_count: number; n: number; min: number
-  items?: { code: string; name: string; sector: string | null; shares: ExposureShares; beta: number; small: number }[]
+  items?: { code: string; name: string; sector: string | null; shares: ExposureShares; beta: number; small: number; external?: { name: string; corr: number; move?: number | null } | null }[]
   sectors?: { name: string; n: number; stocks: string[] }[]
   crowded?: { sector: string; n: number; level: 'hot' | 'warm'; pos: number; share: number }[]
+  famous?: { name: string; rank: number }[]; lesson?: string | null
   corr?: number | null; base_corr?: number | null; calm?: number | null
   beta?: number; small?: number; style?: string; level?: 'same' | 'close' | 'spread' | null; summary?: string
 }

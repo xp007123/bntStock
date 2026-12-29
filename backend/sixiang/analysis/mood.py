@@ -56,6 +56,7 @@ class Mood:
     boards: pd.DataFrame | None
     cross: pd.DataFrame | None
     indices: dict[str, pd.Series]
+    concepts: pd.DataFrame | None = None      # 日期 × 概念：同花顺概念指数收盘
 
 
 def prepare(daily: pd.DataFrame) -> pd.DataFrame:
@@ -167,7 +168,10 @@ def load(store) -> Mood:
                 continue
             if len(x):
                 idx[code] = pd.Series(x.close.values, index=pd.to_datetime(x.date))
-        _cached = Mood(key, m, detail, info, read("boards.parquet"), read("cross.parquet"), idx)
+        con = read("concepts.parquet")
+        if con is not None:
+            con = con.assign(date=pd.to_datetime(con["date"])).drop_duplicates(["date", "name"]).pivot(index="date", columns="name", values="close").sort_index()
+        _cached = Mood(key, m, detail, info, read("boards.parquet"), read("cross.parquet"), idx, con)
         return _cached
 
 
@@ -212,6 +216,18 @@ def themes(last: pd.DataFrame, recent: pd.DataFrame, boards: pd.DataFrame | None
     return {"level": "申万二级", "concepts": concepts, "covered": (len(covered) / total) if total else None,
             "industries": _rank(g, top + 1), "breadth": float((g["median"] > 0).mean()) if len(g) else None, "groups": int(len(g)),
             "best": _rank(g.sort_values("median", ascending=False), 3, by_zt=False), "worst": _rank(g.sort_values("median"), 3, by_zt=False)}
+
+
+def ran(con: pd.DataFrame | None, name: str, day: pd.Timestamp) -> dict:
+    """这个题材的指数：当天涨跌、近 20 个交易日涨跌。只陈述，不下结论——离线验证里“题材已经涨很多”对后面没有稳定的指示作用。"""
+    none = {"pct": None, "pct20": None}
+    if con is None or name not in con or day not in con.index:
+        return none
+    s = con[name].loc[:day]
+    if pd.isna(s.iloc[-1]):
+        return none
+    back = lambda k: float(s.iloc[-1] / s.iloc[-1 - k] - 1) if len(s) > k and pd.notna(s.iloc[-1 - k]) else None      # noqa: E731
+    return {"pct": back(1), "pct20": back(20)}
 
 
 def _rank(g: pd.DataFrame, k: int, by_zt: bool = True) -> list[dict]:
@@ -469,6 +485,13 @@ def today(store, date: str | None = None) -> dict:
     ladder = {"height": int(row.height), "first": int((last.streak == 1).sum()), "levels": {int(k): int(v) for k, v in chain.streak.value_counts().sort_index(ascending=False).items()},
               "stocks": [{"code": c, "name": n, "streak": int(s)} for c, n, s in zip(chain.code[:12], chain.name[:12], chain.streak[:12])]}
     th = themes(last, recent, mood.boards, full.zt / full.n.clip(lower=1))
+    for c in (th or {}).get("concepts", []):
+        c |= ran(mood.concepts, c["name"], day)
+    from . import heat
+    try:
+        hot = heat.board(store, day, dict(zip(mood.info.code, mood.info.name)), dict(zip(last.code, last.r.astype(float))))
+    except Exception:      # noqa: BLE001 —— 人气取不出来不影响复盘
+        hot = None
     ang = angles(mood, day)
     head = f"{when}{STATES[st]}：{SAY[st]}" if st else SAY[None]
     if th and th["concepts"]:
@@ -487,4 +510,4 @@ def today(store, date: str | None = None) -> dict:
             "earn": num(row.earn), "lose": num(row.lose),
             "facts": {"zt": int(row.zt), "dt": int(row.fall), "bomb": num(row.bomb), "relay": num(row.relay), "promo": num(row.promo), "burn": num(row.burn),
                       "up": int(row.up), "n": int(row.n), "median": num(row["median"])},
-            "ladder": ladder, "themes": th, "angles": angle_lines(ang, when), "after": after, "strip": strip}
+            "ladder": ladder, "themes": th, "heat": hot, "angles": angle_lines(ang, when), "after": after, "strip": strip}

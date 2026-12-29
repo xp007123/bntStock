@@ -108,6 +108,23 @@
 .mx-themes .movers span { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; color: var(--ink-2); }
 .mx-themes .movers em { font-weight: 600; }
 
+.mx-themes .themes .ran { grid-column: 1 / -1; margin-top: -6px; font-size: 12px; color: var(--muted); }
+.mx-themes .themes .ran b { font-size: 12px; }
+.mx-themes .themes .ran b.up { color: var(--up); }
+.mx-themes .themes .ran b.down { color: var(--down); }
+
+/* ---- 人气：十只票，两列，竖着往下排 */
+.mx-heat ol { list-style: none; margin: 0; padding: 0; display: grid; grid-template-rows: repeat(5, auto); grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 0 40px; }
+.mx-heat li { display: grid; grid-template-columns: 22px minmax(0, 1fr) auto; align-items: baseline; gap: 10px; padding: 9px 0; border-top: 1px solid var(--line); min-width: 0; }
+.mx-heat li:nth-child(5n + 1) { border-top: 0; }
+.mx-heat li i { font-style: normal; font-size: 13px; font-weight: 600; color: var(--muted); }
+.mx-heat li span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; min-width: 0; }
+.mx-heat li a { font-size: 14px; font-weight: 600; color: var(--ink); text-decoration: none; }
+.mx-heat li a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mx-heat li small { font-size: 12px; color: var(--muted); }
+.mx-heat li em { font-size: 13px; font-weight: 600; }
+.mx-heat p { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.7; color: var(--ink-2); }
+
 /* ---- 环境：每行一根轨道。圆点 = 在历史里的位置；从中间伸出的条 = 偏向哪边。颜色不带涨跌含义 */
 .mx-env ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; }
 .mx-meter { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr) 92px; align-items: center; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); }

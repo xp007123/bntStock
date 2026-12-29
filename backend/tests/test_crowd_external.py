@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import numpy as np
 import pandas as pd
+import pytest
 
 from sixiang.analysis import crowd, exposure as ex
 
@@ -49,3 +50,47 @@ def test_external_needs_strength_in_both_years():
     assert "和原油反着走" in ex.summary(ex.decompose(f, "airline"))
     no_cross = ex.build(pd.DataFrame(rows, columns=["code", "date", "r", "w", "sector", "name"]), "t")
     assert ex.external(no_cross, "gold") is None                                      # 没有跨资产数据：这一行不出现
+
+
+def test_linked_goods_only_for_related_stocks(monkeypatch):
+    """煤、白银这些只看业务上有联系的票：走势一样像，没有联系的也不说。"""
+    rng = np.random.default_rng(6)
+    dates = pd.bdate_range("2024-01-01", periods=500)
+    market, coal = rng.normal(0, .012, 500), rng.normal(0, .015, 500)
+    rows = []
+    for i in range(30):
+        rows.extend((f"p{i:02d}", d, x, 1e10, "其他", f"p{i:02d}") for d, x in zip(dates, market + rng.normal(0, .01, 500)))
+    for code in ("mine1", "mine2", "stranger"):
+        rows.extend((code, d, x, 1e10, "煤炭", code) for d, x in zip(dates, market + coal + rng.normal(0, .008, 500)))
+    price = pd.DataFrame({"JM": 1000 * np.cumprod(1 + coal)}, index=dates)
+    frame = pd.DataFrame(rows, columns=["code", "date", "r", "w", "sector", "name"])
+    links = pd.DataFrame({"code": ["mine1", "mine2", "p00"], "key": ["JM", "JM", "JM"]})
+    f = ex.build(frame, "t", price, links=links)
+    e = ex.external(f, "mine1")
+    assert e["name"] == "焦煤" and e["move"] == pytest.approx(price.JM.iloc[-1] / price.JM.iloc[-21] - 1)
+    assert ex.external(f, "stranger") is None and ex.external(f, "p00") is None        # 没联系的不说；有联系但走势不像的也不说
+    assert ex.external(ex.build(frame, "t", price), "mine1") is None                   # 没有对应表：不出现
+    late = ex.build(frame, "t", price.iloc[:-5], links=links)
+    assert ex.external(late, "mine1")["move"] is None                                  # 期货数据没跟上：不报近期涨跌
+    monkeypatch.setattr(ex, "factors", lambda store: f)
+    g = ex.group(None, ["mine1", "mine2", "p01"])
+    assert g["goods"] == [{"name": "焦煤", "up": True, "n": 2, "stocks": ["mine1", "mine2"]}] and "2 只都明显跟着焦煤走" in g["summary"]
+
+
+def test_fetch_links_all_or_nothing():
+    from sixiang.data import extras
+
+    class Fake:
+        def __init__(self, empty=()):
+            self.empty = empty
+
+        def call(self, endpoint, body):
+            assert endpoint == "stock_link"
+            kind = body["stock_link"].removeprefix("商品")
+            return {"tables": [] if kind in self.empty else [{"table": {"thscode": ["601088.SH"]}}, {"table": {"thscode": ["000983.SZ"]}}]}
+
+    out = extras.fetch_links(Fake())
+    assert set(out.key) == set(extras.LINK_KINDS.values()) and set(out.code) == {"sh601088", "sz000983"} and not out.duplicated().any()
+    assert set(ex.LINKED) == set(extras.LINK_KINDS.values()) and set(ex.GOODS) <= set(extras.QUOTES)      # 三处的品种要对得上
+    with pytest.raises(ValueError):
+        extras.fetch_links(Fake(empty=("白银",)))

@@ -52,11 +52,14 @@ export default function ExposureCard() {
         <p className="watch-exp-crowd">挤不挤：{d.crowded!.map(c => `${c.sector}（你有 ${c.n} 只）现在${c.level === 'hot' ? '很挤' : '偏挤'}，成交占全市场 ${(c.share * 100).toFixed(1)}%，比过去三年 ${pct(c.pos)} 的日子高`).join('；')}。
           {d.crowded!.some(c => c.level === 'hot') && '历史上行业挤到“很挤”之后的两三个月，多半跑不赢其他行业；不等于马上要跌。'}</p>
       )}
+      {(d.famous ?? []).length > 0 && (
+        <p className="watch-exp-crowd">人气：{d.famous!.map(s => `${s.name}排全市场第 ${s.rank}`).join('、')}，{d.famous!.length > 1 ? '都是' : '是'}最热的那一批。{d.lesson}。</p>
+      )}
       <ul className="watch-exp-list">
         {items.map(i => (
           <li key={i.code}>
             <Link to={`/ask/stock?code=${i.code}`}>{i.name}</Link>
-            <small>{i.sector ?? '未分类'}</small>
+            <small title={i.external ? `还明显${i.external.corr > 0 ? '跟着' : '反着'}${i.external.name}走` : undefined}>{i.sector ?? '未分类'}{i.external && ` · ${i.external.corr > 0 ? '跟' : '反'}${i.external.name}`}</small>
             <ExposureBar shares={i.shares} legend={false} />
           </li>
         ))}

@@ -359,12 +359,19 @@ def stock_exposure(ctx: ToolContext, code: str) -> ToolResult:
             crowd_card = None
         if crowd_card:
             crowd_text = crowd.text(crowd_card)
+    from ..analysis import heat
+    try:
+        fame = heat.stock(ctx.store, c)
+    except Exception:      # noqa: BLE001 —— 人气取不出来不影响这张卡
+        fame = None
+    ext = d.get("external")
+    good = f"{ext['name']}主力合约近 20 个交易日{'涨' if ext['move'] >= 0 else '跌'}了 {abs(ext['move']) * 100:.1f}%。" if ext and ext.get("move") is not None else ""
     text = (f"{d['name']} 最近一年（{d['days']} 个交易日）每天的涨跌里：跟着大盘的占 {P(sh['market'])}，跟着小盘股情绪的占 {P(sh['small'])}，"
             + (f"跟着{d['sector']}行业的占 {P(sh['industry'])}，" if d["sector"] else "")
-            + f"它自己的事占 {P(sh['own'])}。{d['summary']}它偏{d['style']}。{crowd_text}这只是过去一年的样子，不代表以后。")
+            + f"它自己的事占 {P(sh['own'])}。{d['summary']}它偏{d['style']}。{good}{crowd_text}{heat.text(fame) if fame else ''}这只是过去一年的样子，不代表以后。")
     return ToolResult(True, text, {"type": "exposure", "code": c, "name": d["name"], "sector": d["sector"], "days": d["days"], "shares": sh,
                                    "beta": d["beta"], "small": d["small"], "lead": d["lead"], "style": d["style"], "summary": d["summary"],
-                                   "external": d.get("external"), "crowd": crowd_card})
+                                   "external": d.get("external"), "crowd": crowd_card, "heat": fame})
 
 
 # ---------------------------------------------------------------- 来自 MCP 数据服务的（日线里没有的）
@@ -636,9 +643,12 @@ def market_mood(ctx: ToolContext) -> ToolResult:
     if top:
         parts.append(f"最高 {lad['height']} 连板（{'、'.join(top[:3])}），两板以上的共 {sum(lad['levels'].values())} 只。")
     if th.get("concepts"):
-        parts.append("涨停扎堆的题材：" + "；".join(f"{c['name']} {c['zt']} 只" + (f"，连着 {c['days']} 天" if c["days"] >= 2 else "") for c in th["concepts"]) + "。")
+        parts.append("涨停扎堆的题材：" + "；".join(f"{c['name']} {c['zt']} 只" + (f"，连着 {c['days']} 天" if c["days"] >= 2 else "")
+                                         + (f"，题材指数近 20 个交易日 {S(c['pct20'])}" if c.get("pct20") is not None else "") for c in th["concepts"]) + "。")
     if th.get("industries"):
         parts.append("涨停最多的行业：" + "、".join(f"{i['name']} {i['zt']} 只" for i in th["industries"][:3]) + f"；行业上{mood.breadth_text(th.get('breadth'))}。")
+    if hot := d.get("heat"):
+        parts.append(f"{'前一个交易日' if hot['late'] else '当天'}人气最高的票：" + "、".join(s["name"] for s in hot["stocks"][:5]) + f"。{hot['lesson']}。")
     parts += [f"{a['label']}：{a['say']}（{a['detail']}）。" for a in d["angles"]]
     if d.get("money"):
         parts.append(f"钱多不多（一年半载才变的慢变量）：{d.get('money_word') or ''}。" + "".join(f"{a['label']}：{a['say']}（{a['detail']}）。" for a in d["money"]))

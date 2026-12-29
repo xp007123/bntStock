@@ -170,6 +170,7 @@ export default function MoodCard() {
                     <div><b>{c.name}</b>{c.days >= 2 && <span className="tag plain">连 {c.days} 天</span>}{c.also.length > 0 && <small>{c.also.slice(0, 2).join(' · ')}</small>}</div>
                     <i><u style={{ width: `${(c.zt / topZt) * 100}%` }} /></i>
                     <em className="num">{c.zt}<small> 只</small></em>
+                    {c.pct20 != null && <span className="ran num">指数近 20 天 <b className={trendClass(c.pct20)}>{fmtPct(c.pct20, 1)}</b></span>}
                   </li>
                 ))}
               </ul>
@@ -188,6 +189,23 @@ export default function MoodCard() {
           </section>
         )}
       </div>
+
+      {/* 人气：大家都在盯着谁，以及历史上最热的票后来怎么样 */}
+      {d.heat && d.heat.stocks.length > 0 && (
+        <section className="card mx-heat">
+          <div className="card-title"><span>大家都在盯着谁</span><span className="muted">{d.heat.late ? '前一个交易日' : when}人气最高的 {d.heat.stocks.length} 只 · 不是推荐</span></div>
+          <ol>
+            {d.heat.stocks.map(s => (
+              <li key={s.code}>
+                <i className="num">{s.rank}</i>
+                <span><Link to={`/ask/stock?code=${s.code}`}>{s.name}</Link>{s.prev != null && s.prev > s.rank + 20 && <small>从第 {s.prev} 冲上来</small>}</span>
+                {s.pct != null && <em className={`num ${trendClass(s.pct)}`}>{fmtPct(s.pct, 1)}</em>}
+              </li>
+            ))}
+          </ol>
+          <p>{d.heat.lesson}。</p>
+        </section>
+      )}
 
       {/* 环境：今天的钱和恐慌 + 一年半载才变的“钱多不多” */}
       {(d.angles.length > 0 || (d.money ?? []).length > 0) && (

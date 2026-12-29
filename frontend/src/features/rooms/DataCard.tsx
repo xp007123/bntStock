@@ -148,7 +148,8 @@ export default function DataCard({ card }: { card: RoomCard }) {
         <span className="data-title">{c.name} · 它吃哪碗饭</span>
         <span className="data-say">{c.summary}</span>
         <ExposureBar shares={c.shares} sector={c.sector} />
-        {c.external && <span className="data-foot">还明显{c.external.corr > 0 ? `跟着${c.external.name}走` : `和${c.external.name}反着走`}：去掉大盘的影响后，近一年和再往前一年都是这样</span>}
+        {c.external && <span className="data-foot">还明显{c.external.corr > 0 ? `跟着${c.external.name}走` : `和${c.external.name}反着走`}：去掉大盘的影响后，近一年和再往前一年都是这样{c.external.move != null && <>。{c.external.name}主力合约近 20 个交易日 <b className={trendClass(c.external.move)}>{fmtPct(c.external.move, 1)}</b></>}</span>}
+        {c.heat && <span className="data-foot">人气排全市场第 <b>{c.heat.rank}</b>{c.heat.prev != null && c.heat.prev !== c.heat.rank && `（前一天第 ${c.heat.prev}）`}{c.heat.lesson && `，是最热的那一批。${c.heat.lesson}`}</span>}
         {c.crowd && c.crowd.level !== 'normal' && (
           <span className="data-foot">{c.crowd.sector}行业现在<b>{CROWD[c.crowd.level as keyof typeof CROWD]}</b>：成交占全市场 {(c.crowd.share * 100).toFixed(1)}%，比过去三年 {pct(c.crowd.pos)} 的日子高
             {c.crowd.level === 'hot' && '。历史上挤到这个程度之后的两三个月，行业多半跑不赢其他行业；不等于马上要跌'}</span>
